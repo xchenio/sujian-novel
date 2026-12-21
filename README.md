@@ -1,4 +1,4 @@
-# Sujian Literary (素笺文学)
+# Sujian Novel (素笺文学) — Open-Source Novel & Web-Fiction Website
 
 **English** | [简体中文](./README.zh-CN.md)
 
@@ -8,11 +8,53 @@
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-A **modern, lightweight, secure, and mobile-first** novel & literary publishing platform built with **Nuxt 3+ (Vue 3 + Tailwind CSS + Tiptap)** and **Python FastAPI (SQLAlchemy 2.0 Async)**.
+> **开源现代轻量化小说网站（支持短篇单篇、长篇连载、移动端沉浸式阅读、投稿审稿与完整后台）**
+>
+> A **modern, lightweight, secure, and mobile-first open-source novel & web-fiction website** built with **Nuxt 3+ (Vue 3 + Tailwind CSS + Tiptap)** and **Python FastAPI (SQLAlchemy 2.0 Async)**.
 
 Zero external cache required out of the box (SQLite WAL for instant local startup, PostgreSQL 16 + Caddy / 1Panel for production), featuring a complete **5-role RBAC system**, creator draft studio, editorial review workflow, full-site SEO, Qiniu Kodo cloud storage with automatic local fallback, and an all-in-one admin dashboard.
 
 > 📘 **Full Technical Documentation**: [English Architecture & Operations Guide](./docs/TECHNICAL_DESIGN.en.md) · [中文完整技术架构与运维文档](./docs/TECHNICAL_DESIGN.md)
+
+---
+
+## 🖼️ UI Preview
+
+### Storefront & Site Chronicle (首页书城 & 站点纪事)
+
+![Homepage Storefront](./docs/screenshots/home-desktop.png)
+
+![Site Chronicle Widget](./docs/screenshots/chronicle-desktop.png)
+
+### Immersive Novel Reader — Desktop & Mobile (沉浸式小说阅读器 · 桌面与移动端)
+
+<table>
+  <tr>
+    <td width="72%" valign="top">
+      <img src="./docs/screenshots/reader-desktop.png" alt="Desktop Immersive Novel Reader with Typography Settings" />
+      <p align="center"><sub>Desktop Reader — 4 Paper Themes, Font Size, Line Height & Indentation Controls</sub></p>
+    </td>
+    <td width="28%" valign="top">
+      <img src="./docs/screenshots/reader-mobile.png" alt="Mobile Parchment Novel Reader" />
+      <p align="center"><sub>Mobile Reader (Parchment Theme) — Tap-to-Toggle Bar, TOC & Comments Drawers</sub></p>
+    </td>
+  </tr>
+</table>
+
+### Admin Dashboard & Editorial Review Center (站长管理后台 & 编辑审稿中心)
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="./docs/screenshots/admin-overview.png" alt="Super Admin Site Overview Dashboard" />
+      <p align="center"><sub>Site Overview — Real-Time Health, SEO Score, Cloud Storage & Security Audit</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="./docs/screenshots/admin-reviews.png" alt="Editorial Review Queue" />
+      <p align="center"><sub>Editorial Review Center — Cover Inspection, Live Diff Preview & One-Click Approval</sub></p>
+    </td>
+  </tr>
+</table>
 
 ---
 

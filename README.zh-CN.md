@@ -1,4 +1,4 @@
-# 素笺文学 · Sujian Literary
+# 素笺文学（Sujian Novel）— 开源现代轻量化小说网站
 
 [English](./README.md) | **简体中文**
 
@@ -8,11 +8,53 @@
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-一款**现代、轻量、安全、注重移动端沉浸式阅读体验**的开源小说与文学发布平台，基于 **Nuxt 3+ (Vue 3 + Tailwind CSS + Tiptap)** 与 **Python FastAPI (SQLAlchemy 2.0 Async)** 构建。
+> **开源现代轻量化小说网站 · 支持短篇单篇、长篇连载、移动端沉浸式阅读、作者投稿与编辑审稿后台**
+>
+> 一款现代、轻量、安全、注重移动端沉浸式阅读体验的开源小说与文学发布平台，基于 **Nuxt 3+ (Vue 3 + Tailwind CSS + Tiptap)** 与 **Python FastAPI (SQLAlchemy 2.0 Async)** 构建。
 
 开箱免 Redis 依赖（本地 SQLite WAL 零配置即启，生产环境无缝切换 PostgreSQL 16 + Caddy / 1Panel），内置完整的**五角色 RBAC 权限体系**、创作草稿箱、编辑审稿中心、全站 SEO、七牛云双写图床（失效秒切本地）与一站式超级管理员后台。
 
 > 📘 **完整技术文档**：[中文完整技术架构与运维文档](./docs/TECHNICAL_DESIGN.md) · [English Technical Architecture & Ops Guide](./docs/TECHNICAL_DESIGN.en.md)
+
+---
+
+## 🖼️ 界面预览
+
+### 前台首页书城 & 站点纪事
+
+![前台首页](./docs/screenshots/home-desktop.png)
+
+![首页站点纪事与三环时钟](./docs/screenshots/chronicle-desktop.png)
+
+### 沉浸式小说阅读器（桌面端 & 手机端）
+
+<table>
+  <tr>
+    <td width="72%" valign="top">
+      <img src="./docs/screenshots/reader-desktop.png" alt="桌面端沉浸式小说阅读器与排版设置" />
+      <p align="center"><sub>桌面端阅读器 — 素纸 / 羊皮纸 / 青岚 / 夜墨 4 套主题、字号行距与首行缩进自定义</sub></p>
+    </td>
+    <td width="28%" valign="top">
+      <img src="./docs/screenshots/reader-mobile.png" alt="手机端羊皮纸主题小说阅读器" />
+      <p align="center"><sub>手机端阅读器（羊皮纸主题）— 轻点唤出工具栏、底部目录与评论抽屉</sub></p>
+    </td>
+  </tr>
+</table>
+
+### 超级管理员后台 & 编辑审稿中心
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="./docs/screenshots/admin-overview.png" alt="超级管理员站点概览仪表盘" />
+      <p align="center"><sub>站点概览 — 实时健康探活、SEO 收录评分、云存储状态与安全体检</sub></p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="./docs/screenshots/admin-reviews.png" alt="编辑审稿中心队列与预览" />
+      <p align="center"><sub>编辑审稿中心 — 封面大图查验、正文/修订对比预览与一键审批发邮</sub></p>
+    </td>
+  </tr>
+</table>
 
 ---
 
