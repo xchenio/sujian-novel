@@ -1,0 +1,68 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: novel_db
+      POSTGRES_USER: novel
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change_me_strong_password}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U novel -d novel_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ENV: production
+      DEBUG: "false"
+      DATABASE_URL: postgresql+asyncpg://novel:${POSTGRES_PASSWORD:-change_me_strong_password}@postgres:5432/novel_db
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-please-generate-a-64-char-random-secret}
+      COOKIE_SECURE: "true"
+      CORS_ORIGINS: https://${SITE_DOMAIN:-localhost}
+      NUXT_REVALIDATE_URL: http://frontend:3000/api/_internal/revalidate
+      REVALIDATE_SECRET: ${REVALIDATE_SECRET:-please-change-revalidate-secret}
+      EMAIL_DEV_MODE: "false"
+      DEFAULT_ADMIN_EMAIL: ${DEFAULT_ADMIN_EMAIL:-admin@sujian.com}
+      DEFAULT_ADMIN_PASSWORD: ${DEFAULT_ADMIN_PASSWORD:-Admin123456!}
+    volumes:
+      - uploads_data:/app/uploads
+
+  frontend:
+    build: ./frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      NUXT_API_BASE: http://backend:8000
+      NUXT_REVALIDATE_SECRET: ${REVALIDATE_SECRET:-please-change-revalidate-secret}
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - frontend
+      - backend
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:-localhost}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+      - uploads_data:/srv/uploads:ro
+
+volumes:
+  pg_data:
+  uploads_data:
+  caddy_data:
+  caddy_config:

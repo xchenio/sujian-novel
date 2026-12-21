@@ -1,0 +1,164 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    background-color: #faf8f5;
+    color: #1c1917;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    min-height: 100dvh;
+    background-color: #faf8f5;
+    color: #1c1917;
+  }
+}
+
+/* Hide scrollbars cleanly for horizontal pill bars on mobile */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scroll-fade-x {
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 88%, transparent 100%);
+}
+
+/* Safe area padding for iOS notch / home indicator */
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+.pt-safe {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+}
+
+/* Immersive Reader Themes */
+.reader-shell {
+  --r-bg: #faf8f5;
+  --r-surface: rgba(250, 248, 245, 0.94);
+  --r-card: #ffffff;
+  --r-text: #1f1c18;
+  --r-muted: #78716c;
+  --r-border: #e7e1d7;
+  --r-accent: #9a3412;
+  background-color: var(--r-bg);
+  color: var(--r-text);
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+.reader-shell[data-reader-theme='dark'] {
+  --r-bg: #141413;
+  --r-surface: rgba(20, 20, 19, 0.94);
+  --r-card: #1f1e1c;
+  --r-text: #d6d3cd;
+  --r-muted: #8c867e;
+  --r-border: #2c2a27;
+  --r-accent: #e07a5f;
+}
+
+.reader-shell[data-reader-theme='sepia'] {
+  --r-bg: #f3ead8;
+  --r-surface: rgba(243, 234, 216, 0.95);
+  --r-card: #f9f3e6;
+  --r-text: #382b1e;
+  --r-muted: #7b6651;
+  --r-border: #dfd1b8;
+  --r-accent: #8c3b19;
+}
+
+.reader-shell[data-reader-theme='sage'] {
+  --r-bg: #e7f0e6;
+  --r-surface: rgba(231, 240, 230, 0.95);
+  --r-card: #f1f7f0;
+  --r-text: #1f2e21;
+  --r-muted: #566e59;
+  --r-border: #cde0cb;
+  --r-accent: #2f6b47;
+}
+
+/* Literary Body Typography */
+.reader-prose {
+  font-size: var(--r-font-size, 18px);
+  line-height: var(--r-line-height, 1.9);
+  letter-spacing: 0.02em;
+  word-break: break-word;
+}
+
+.reader-prose p {
+  margin-bottom: 1.15em;
+}
+
+.reader-prose.indent-paragraphs p {
+  text-indent: 2em;
+}
+
+.reader-prose h2 {
+  font-size: 1.25em;
+  font-weight: 600;
+  margin: 1.8em 0 0.8em;
+  text-indent: 0 !important;
+}
+
+.reader-prose h3 {
+  font-size: 1.1em;
+  font-weight: 600;
+  margin: 1.4em 0 0.6em;
+  text-indent: 0 !important;
+}
+
+.reader-prose blockquote {
+  border-left: 3px solid var(--r-border);
+  padding-left: 1em;
+  margin: 1.2em 0;
+  color: var(--r-muted);
+  font-style: italic;
+  text-indent: 0 !important;
+}
+
+.reader-prose hr {
+  border: 0;
+  border-top: 1px solid var(--r-border);
+  margin: 2em auto;
+  width: 40%;
+}
+
+/* Tiptap editor clean focus styling */
+.ProseMirror {
+  outline: none;
+  min-height: 360px;
+  line-height: 1.85;
+  font-size: 16px;
+}
+
+.ProseMirror p.is-editor-empty:first-child::before {
+  color: #a8a29e;
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+
+.ProseMirror p {
+  margin-bottom: 0.9em;
+}
+
+.ProseMirror blockquote {
+  border-left: 3px solid #d6d3d1;
+  padding-left: 1rem;
+  color: #57534e;
+  margin: 1rem 0;
+}
+
+.ProseMirror h2 {
+  font-size: 1.25rem;
+  font-weight: 600;
+  margin: 1.2rem 0 0.6rem;
+}

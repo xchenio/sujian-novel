@@ -1,0 +1,29 @@
+{$SITE_DOMAIN:localhost} {
+    encode zstd gzip
+
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options SAMEORIGIN
+        Referrer-Policy strict-origin-when-cross-origin
+        Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+        X-Permitted-Cross-Domain-Policies none
+        Cross-Origin-Opener-Policy same-origin-allow-popups
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        -Server
+    }
+
+    handle_path /uploads/* {
+        root * /srv/uploads
+        header Cache-Control "public, max-age=2592000, immutable"
+        header X-Content-Type-Options nosniff
+        file_server
+    }
+
+    handle /api/v1/* {
+        reverse_proxy backend:8000
+    }
+
+    handle {
+        reverse_proxy frontend:3000
+    }
+}
