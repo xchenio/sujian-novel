@@ -282,11 +282,11 @@ function toggleSelectedUser(uid: number) {
 
 onMounted(async () => {
   try {
-    const [cfg, users] = await Promise.all([
+    const [cfg, usersRes] = await Promise.all([
       request<Record<string, any>>('/admin/settings'),
-      request<AdminUser[]>('/admin/users'),
+      request<{ items: AdminUser[] } | AdminUser[]>('/admin/users', { query: { page: 1, page_size: 200 } }),
     ])
-    allUsers.value = users
+    allUsers.value = Array.isArray(usersRes) ? usersRes : (usersRes.items || [])
     Object.assign(smtp, cfg.smtp || {})
     smtpPasswordSet.value = Boolean(cfg.smtp?.password_set)
     if (cfg.review_notifications) {

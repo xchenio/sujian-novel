@@ -42,12 +42,12 @@
           type="search"
           placeholder="搜索昵称或邮箱..."
           class="min-w-[200px] flex-1 rounded-xl border border-paper-300 bg-paper-50 px-3.5 py-2 text-sm focus:border-ink-900 focus:bg-white focus:outline-none"
-          @keyup.enter="loadUsers"
+          @keyup.enter="onSearchUsers"
         />
         <select
           v-model="roleFilter"
           class="rounded-xl border border-paper-300 bg-paper-50 px-3 py-2 text-sm focus:border-ink-900 focus:outline-none"
-          @change="loadUsers"
+          @change="onSearchUsers"
         >
           <option value="">全部身份</option>
           <option value="author">作者</option>
@@ -55,13 +55,17 @@
           <option value="editor">编辑</option>
           <option value="super_admin">超级管理员</option>
         </select>
-        <button class="rounded-xl bg-ink-900 px-4 py-2 text-xs font-medium text-paper-50" @click="loadUsers">
+        <button class="rounded-xl bg-ink-900 px-4 py-2 text-xs font-medium text-paper-50" @click="onSearchUsers">
           查询
         </button>
+        <span class="ml-auto text-xs text-ink-400">共 {{ usersTotal }} 位</span>
       </div>
 
       <div class="overflow-hidden rounded-2xl border border-paper-300/80 bg-white">
-        <div class="divide-y divide-paper-200">
+        <div v-if="usersLoading" class="py-12 text-center text-sm text-ink-400">
+          加载用户列表中...
+        </div>
+        <div v-else-if="users.length" class="divide-y divide-paper-200">
           <div
             v-for="u in users"
             :key="u.id"
@@ -106,6 +110,18 @@
             </div>
           </div>
         </div>
+        <div v-else class="py-12 text-center text-sm text-ink-400">
+          暂无符合条件的用户
+        </div>
+
+        <div v-if="usersTotal > usersPageSize" class="border-t border-paper-200 px-4 py-4">
+          <NumberPagination
+            :page="usersPage"
+            :page-size="usersPageSize"
+            :total="usersTotal"
+            @update:page="onUsersPageChange"
+          />
+        </div>
       </div>
     </template>
 
@@ -123,7 +139,7 @@
                 ? 'border-ink-900 bg-ink-900 text-paper-50'
                 : 'border-paper-300 bg-white text-ink-600 hover:border-ink-500'
             "
-            @click="appStatusFilter = st.value; loadApplications()"
+            @click="appStatusFilter = st.value; appPage = 1; loadApplications()"
           >
             {{ st.label }}
           </button>
@@ -225,6 +241,15 @@
             <span v-if="app.review_note"> · 备注：{{ app.review_note }}</span>
           </div>
         </div>
+
+        <div v-if="appsTotal > appsPageSize" class="pt-2">
+          <NumberPagination
+            :page="appPage"
+            :page-size="appsPageSize"
+            :total="appsTotal"
+            @update:page="onAppsPageChange"
+          />
+        </div>
       </div>
 
       <div v-else class="rounded-2xl border border-paper-300/80 bg-white py-12 text-center text-sm text-ink-400">
@@ -266,11 +291,18 @@ const activeTab = ref<'users' | 'applications'>(
   route.query.tab === 'applications' ? 'applications' : 'users',
 )
 const users = ref<AdminUser[]>([])
+const usersLoading = ref(false)
+const usersPage = ref(1)
+const usersPageSize = 10
+const usersTotal = ref(0)
 const q = ref('')
 const roleFilter = ref('')
 
 const applications = ref<FeaturedAppItem[]>([])
 const appsLoading = ref(false)
+const appPage = ref(1)
+const appsPageSize = 10
+const appsTotal = ref(0)
 const appStatusFilter = ref<'pending' | 'all' | 'approved' | 'rejected'>('pending')
 const pendingAppCount = ref(0)
 const reviewingId = ref<number | null>(null)
@@ -306,28 +338,73 @@ async function loadPendingCount() {
 }
 
 async function loadUsers() {
+  usersLoading.value = true
   try {
-    const query: Record<string, any> = {}
+    const query: Record<string, any> = {
+      page: usersPage.value,
+      page_size: usersPageSize,
+    }
     if (q.value.trim()) query.q = q.value.trim()
     if (roleFilter.value) query.role = roleFilter.value
-    users.value = await request<AdminUser[]>('/admin/users', { query })
+    const res = await request<{ items: AdminUser[]; total: number; page: number; page_size: number } | AdminUser[]>(
+      '/admin/users',
+      { query },
+    )
+    if (Array.isArray(res)) {
+      users.value = res
+      usersTotal.value = res.length
+    } else {
+      users.value = res.items || []
+      usersTotal.value = Number(res.total || 0)
+    }
   } catch (err) {
     toast.error(extractErrorMessage(err))
+  } finally {
+    usersLoading.value = false
   }
+}
+
+function onSearchUsers() {
+  usersPage.value = 1
+  loadUsers()
+}
+
+function onUsersPageChange(nextPage: number) {
+  usersPage.value = nextPage
+  loadUsers()
 }
 
 async function loadApplications() {
   appsLoading.value = true
   try {
-    applications.value = await request<FeaturedAppItem[]>('/admin/featured-applications', {
-      query: { status: appStatusFilter.value },
-    })
+    const res = await request<{ items: FeaturedAppItem[]; total: number; page: number; page_size: number } | FeaturedAppItem[]>(
+      '/admin/featured-applications',
+      {
+        query: {
+          status: appStatusFilter.value,
+          page: appPage.value,
+          page_size: appsPageSize,
+        },
+      },
+    )
+    if (Array.isArray(res)) {
+      applications.value = res
+      appsTotal.value = res.length
+    } else {
+      applications.value = res.items || []
+      appsTotal.value = Number(res.total || 0)
+    }
     await loadPendingCount()
   } catch (err) {
     toast.error(extractErrorMessage(err))
   } finally {
     appsLoading.value = false
   }
+}
+
+function onAppsPageChange(nextPage: number) {
+  appPage.value = nextPage
+  loadApplications()
 }
 
 async function reviewApplication(appId: number, action: 'approve' | 'reject') {

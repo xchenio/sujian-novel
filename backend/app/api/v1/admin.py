@@ -500,20 +500,34 @@ async def get_admin_overview(
 
 # ---------- Users & Roles Management ----------
 
-@router.get("/users", response_model=list[AdminUserOut])
+@router.get("/users")
 async def list_users(
     q: str | None = None,
     role: UserRole | None = None,
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=200),
     _admin: User = Depends(admin_dep),
     db: AsyncSession = Depends(get_db),
 ):
     stmt = select(User)
+    count_stmt = select(func.count(User.id))
     if q and q.strip():
         kw = f"%{q.strip()}%"
-        stmt = stmt.where(or_(User.nickname.ilike(kw), User.email.ilike(kw)))
+        cond = or_(User.nickname.ilike(kw), User.email.ilike(kw))
+        stmt = stmt.where(cond)
+        count_stmt = count_stmt.where(cond)
     if role:
         stmt = stmt.where(User.role == role.value)
-    users = (await db.execute(stmt.order_by(desc(User.created_at)).limit(200))).scalars().all()
+        count_stmt = count_stmt.where(User.role == role.value)
+
+    total = int((await db.execute(count_stmt)).scalar_one())
+    users = (
+        await db.execute(
+            stmt.order_by(desc(User.created_at), desc(User.id))
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    ).scalars().all()
 
     uids = [u.id for u in users]
     counts: dict[int, int] = {}
@@ -527,7 +541,7 @@ async def list_users(
         ).all()
         counts = {uid: int(cnt) for uid, cnt in rows}
 
-    return [
+    items = [
         AdminUserOut(
             id=u.id,
             email=u.email,
@@ -542,6 +556,12 @@ async def list_users(
         )
         for u in users
     ]
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
 
 
 @router.patch("/users/{user_id}/role", response_model=AdminUserOut)
@@ -777,14 +797,23 @@ async def admin_featured_applications_count(
 @router.get("/featured-applications")
 async def admin_list_featured_applications(
     status_filter: str = Query(default="all", alias="status", pattern="^(all|pending|approved|rejected)$"),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=10, ge=1, le=50),
     _admin: User = Depends(admin_dep),
     db: AsyncSession = Depends(get_db),
 ):
     stmt = select(FeaturedAuthorApplication)
+    count_stmt = select(func.count(FeaturedAuthorApplication.id))
     if status_filter != "all":
         stmt = stmt.where(FeaturedAuthorApplication.status == status_filter)
+        count_stmt = count_stmt.where(FeaturedAuthorApplication.status == status_filter)
+    total = int((await db.execute(count_stmt)).scalar_one())
     rows = (
-        await db.execute(stmt.order_by(desc(FeaturedAuthorApplication.created_at)).limit(100))
+        await db.execute(
+            stmt.order_by(desc(FeaturedAuthorApplication.created_at), desc(FeaturedAuthorApplication.id))
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
     ).scalars().all()
 
     user_ids = list({r.user_id for r in rows})
@@ -813,7 +842,7 @@ async def admin_list_featured_applications(
             for w in sws
         }
 
-    return [
+    items = [
         {
             "id": r.id,
             "status": r.status,
@@ -833,6 +862,12 @@ async def admin_list_featured_applications(
         }
         for r in rows
     ]
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+    }
 
 
 @router.post("/featured-applications/{app_id}/review")

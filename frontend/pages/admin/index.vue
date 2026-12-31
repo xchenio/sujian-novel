@@ -903,7 +903,10 @@ async function openMetaModal(w: WorkCard) {
   metaForm.sync_last_chapter_at = true
   if (adminUsers.value.length === 0) {
     try {
-      adminUsers.value = await request<AdminUser[]>('/admin/users')
+      const res = await request<{ items: AdminUser[] } | AdminUser[]>('/admin/users', {
+        query: { page: 1, page_size: 200 },
+      })
+      adminUsers.value = Array.isArray(res) ? res : (res.items || [])
     } catch {
       adminUsers.value = []
     }
