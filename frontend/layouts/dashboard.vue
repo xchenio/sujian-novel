@@ -161,6 +161,7 @@
 
 <script setup lang="ts">
 import {
+  Award,
   BellRing,
   Bookmark,
   BookOpen,
@@ -186,23 +187,33 @@ import {
 const { user, isEditor, isSuperAdmin, logout, roleMeta } = useAuth()
 const { siteInfo, singleLabel, collectionLabel } = useSiteConfig()
 const { pendingCount, refreshPendingCount } = usePendingReviewCount()
+const { request } = useApi()
 const toast = useToast()
 const route = useRoute()
 const router = useRouter()
 const mobileNavOpen = ref(false)
+const pendingFeaturedCount = ref(0)
+
+async function refreshFeaturedAppCount() {
+  if (!isSuperAdmin.value) return
+  try {
+    const res = await request<{ pending_count: number }>('/admin/featured-applications/count', {}, false)
+    pendingFeaturedCount.value = Number(res.pending_count || 0)
+  } catch {
+    // ignore
+  }
+}
 
 onMounted(() => {
-  if (isEditor.value) {
-    refreshPendingCount()
-  }
+  if (isEditor.value) refreshPendingCount()
+  if (isSuperAdmin.value) refreshFeaturedAppCount()
 })
 
 watch(
   () => route.fullPath,
   () => {
-    if (isEditor.value) {
-      refreshPendingCount()
-    }
+    if (isEditor.value) refreshPendingCount()
+    if (isSuperAdmin.value) refreshFeaturedAppCount()
   },
 )
 
@@ -233,16 +244,20 @@ const navGroups = computed(() => {
     })
   }
 
+  const studioItems: Array<{ label: string; to: string; icon: any; badge?: number }> = [
+    { label: '我的作品与草稿', to: '/studio', icon: BookOpen },
+    { label: `投稿${singleLabel.value}`, to: '/studio/new?type=single', icon: FilePlus2 },
+    { label: `新建${collectionLabel.value}`, to: '/studio/new?type=collection', icon: FolderPlus },
+    { label: '审稿反馈', to: '/studio/reviews', icon: MessageSquareText },
+    { label: '我的书架', to: '/studio/bookmarks', icon: Bookmark },
+    { label: '个人中心', to: '/studio/profile', icon: UserCircle2 },
+  ]
+  if (user.value?.role === 'author') {
+    studioItems.push({ label: '申请特约作者', to: '/studio/featured-apply', icon: Award })
+  }
   groups.push({
     title: '创作工作台',
-    items: [
-      { label: '我的作品与草稿', to: '/studio', icon: BookOpen },
-      { label: `投稿${singleLabel.value}`, to: '/studio/new?type=single', icon: FilePlus2 },
-      { label: `新建${collectionLabel.value}`, to: '/studio/new?type=collection', icon: FolderPlus },
-      { label: '审稿反馈', to: '/studio/reviews', icon: MessageSquareText },
-      { label: '我的书架', to: '/studio/bookmarks', icon: Bookmark },
-      { label: '个人中心', to: '/studio/profile', icon: UserCircle2 },
-    ],
+    items: studioItems,
   })
 
   if (isEditor.value) {
@@ -263,7 +278,7 @@ const navGroups = computed(() => {
     groups.push({
       title: '超级管理员',
       items: [
-        { label: '用户与身份', to: '/admin/users', icon: Users },
+        { label: '用户与身份', to: '/admin/users', icon: Users, badge: pendingFeaturedCount.value },
         { label: '分类与标签', to: '/admin/taxonomy', icon: Tags },
         { label: '基础与备案', to: '/admin/settings', icon: Settings },
         { label: '展示与功能', to: '/admin/appearance', icon: SlidersHorizontal },

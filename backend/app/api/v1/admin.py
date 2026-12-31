@@ -22,6 +22,7 @@ from app.models import (
     Chapter,
     ChapterContent,
     Comment,
+    FeaturedAuthorApplication,
     SiteSetting,
     Tag,
     User,
@@ -29,12 +30,13 @@ from app.models import (
     WorkContent,
     WorkTag,
 )
-from app.models.enums import CommentStatus, UserRole, WorkStatus, WorkType
+from app.models.enums import CommentStatus, FeaturedApplicationStatus, UserRole, WorkStatus, WorkType
 from app.schemas.auth import UserBrief
 from app.schemas.community import (
     AdminUserOut,
     AdminUserRoleUpdate,
     AdminUserStatusUpdate,
+    AdminWorkMetaUpdate,
     AdminWorkMetricsUpdate,
     AuditCleanupRequest,
     AuditLogOut,
@@ -42,6 +44,7 @@ from app.schemas.community import (
     CategoryCreateRequest,
     CategoryUpdateRequest,
     CommentModerateRequest,
+    FeaturedApplicationReviewRequest,
     PaginatedAuditLogsOut,
     SiteSettingsUpdateRequest,
     TagCreateRequest,
@@ -67,7 +70,11 @@ from app.services.backup import (
     run_website_backup,
     sanitize_backup_config,
 )
-from app.services.email import get_review_notification_config, send_review_alert_emails
+from app.services.email import (
+    get_review_notification_config,
+    notify_featured_application_result_background,
+    send_review_alert_emails,
+)
 from app.services.quote_client import clear_quote_cache, probe_many_sources
 from app.services.storage import (
     generate_dated_upload_target,
@@ -261,6 +268,15 @@ async def get_admin_overview(
     pending_comments_total = int(
         (await db.execute(select(func.count(Comment.id)).where(Comment.status == CommentStatus.PENDING.value))).scalar_one()
     )
+    pending_featured_apps = int(
+        (
+            await db.execute(
+                select(func.count(FeaturedAuthorApplication.id)).where(
+                    FeaturedAuthorApplication.status == FeaturedApplicationStatus.PENDING.value
+                )
+            )
+        ).scalar_one()
+    )
     views_total = int((await db.execute(select(func.coalesce(func.sum(Work.view_count), 0)))).scalar_one())
     likes_total = int((await db.execute(select(func.coalesce(func.sum(Work.like_count), 0)))).scalar_one())
 
@@ -429,6 +445,7 @@ async def get_admin_overview(
             "total_words": total_words,
             "pending_reviews": pending_works + pending_revs + pending_chapters + pending_ch_revs,
             "pending_comments": pending_comments_total,
+            "pending_featured_applications": pending_featured_apps,
             "comments_total": comments_total,
             "views_total": views_total,
             "likes_total": likes_total,
@@ -677,6 +694,204 @@ async def admin_adjust_work_metrics(
         ["/", "/singles", "/collections", f"/singles/{work.id}", f"/collections/{work.id}"],
     )
     return {"id": work.id, "view_count": int(work.view_count), "like_count": int(work.like_count)}
+
+
+@router.patch("/works/{work_id}/meta")
+async def admin_adjust_work_meta(
+    work_id: int,
+    body: AdminWorkMetaUpdate,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    admin: User = Depends(admin_dep),
+    db: AsyncSession = Depends(get_db),
+):
+    work = (await db.execute(select(Work).where(Work.id == work_id))).scalar_one_or_none()
+    if not work:
+        raise HTTPException(status_code=404, detail="作品不存在")
+
+    old_author_id = work.author_id
+    old_author_name = work.author.nickname if work.author else str(work.author_id)
+    old_pub = work.published_at.isoformat() if work.published_at else None
+    changes: dict = {"title": work.title}
+
+    if body.author_id is not None and body.author_id != work.author_id:
+        new_author = (await db.execute(select(User).where(User.id == body.author_id))).scalar_one_or_none()
+        if not new_author:
+            raise HTTPException(status_code=404, detail="目标作者账号不存在")
+        work.author_id = new_author.id
+        changes["author"] = {"from": f"{old_author_name}(#{old_author_id})", "to": f"{new_author.nickname}(#{new_author.id})"}
+
+    if body.published_at is not None:
+        new_pub = body.published_at
+        if new_pub.tzinfo is None:
+            new_pub = new_pub.replace(tzinfo=timezone.utc)
+        else:
+            new_pub = new_pub.astimezone(timezone.utc)
+        work.published_at = new_pub
+        if work.work_type == WorkType.COLLECTION.value and body.sync_last_chapter_at:
+            work.last_chapter_at = new_pub
+        changes["published_at"] = {"from": old_pub, "to": new_pub.isoformat()}
+
+    await record_audit(
+        db,
+        actor_id=admin.id,
+        action="adjust_work_meta",
+        target_type="work",
+        target_id=work.id,
+        detail=changes,
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+    await db.refresh(work)
+    background_tasks.add_task(
+        revalidate_nuxt_paths,
+        ["/", "/singles", "/collections", f"/singles/{work.id}", f"/collections/{work.id}", f"/author/{old_author_id}", f"/author/{work.author_id}"],
+    )
+    return {
+        "id": work.id,
+        "author_id": work.author_id,
+        "published_at": work.published_at.isoformat() if work.published_at else None,
+        "last_chapter_at": work.last_chapter_at.isoformat() if work.last_chapter_at else None,
+    }
+
+
+# ---------- Featured Author Applications ----------
+
+@router.get("/featured-applications/count")
+async def admin_featured_applications_count(
+    _admin: User = Depends(admin_dep),
+    db: AsyncSession = Depends(get_db),
+):
+    cnt = int(
+        (
+            await db.execute(
+                select(func.count(FeaturedAuthorApplication.id)).where(
+                    FeaturedAuthorApplication.status == FeaturedApplicationStatus.PENDING.value
+                )
+            )
+        ).scalar_one()
+    )
+    return {"pending_count": cnt}
+
+
+@router.get("/featured-applications")
+async def admin_list_featured_applications(
+    status_filter: str = Query(default="all", alias="status", pattern="^(all|pending|approved|rejected)$"),
+    _admin: User = Depends(admin_dep),
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = select(FeaturedAuthorApplication)
+    if status_filter != "all":
+        stmt = stmt.where(FeaturedAuthorApplication.status == status_filter)
+    rows = (
+        await db.execute(stmt.order_by(desc(FeaturedAuthorApplication.created_at)).limit(100))
+    ).scalars().all()
+
+    user_ids = list({r.user_id for r in rows})
+    sample_ids = list({wid for r in rows for wid in (r.sample_work_ids or []) if isinstance(wid, int)})
+
+    work_stats: dict[int, tuple[int, int]] = {}
+    if user_ids:
+        stat_rows = (
+            await db.execute(
+                select(
+                    Work.author_id,
+                    func.count(Work.id),
+                    func.coalesce(func.sum(Work.word_count), 0),
+                )
+                .where(Work.author_id.in_(user_ids), Work.status == WorkStatus.PUBLISHED.value)
+                .group_by(Work.author_id)
+            )
+        ).all()
+        work_stats = {int(uid): (int(cnt), int(words)) for uid, cnt, words in stat_rows}
+
+    sample_map: dict[int, dict] = {}
+    if sample_ids:
+        sws = (await db.execute(select(Work).where(Work.id.in_(sample_ids)))).scalars().all()
+        sample_map = {
+            w.id: {"id": w.id, "title": w.title, "work_type": w.work_type, "word_count": w.word_count}
+            for w in sws
+        }
+
+    return [
+        {
+            "id": r.id,
+            "status": r.status,
+            "reason": r.reason,
+            "review_note": r.review_note,
+            "created_at": r.created_at,
+            "reviewed_at": r.reviewed_at,
+            "applicant": {
+                **UserBrief.model_validate(r.applicant).model_dump(),
+                "email": r.applicant.email,
+                "created_at": r.applicant.created_at,
+                "published_works": work_stats.get(r.user_id, (0, 0))[0],
+                "published_words": work_stats.get(r.user_id, (0, 0))[1],
+            },
+            "reviewer": UserBrief.model_validate(r.reviewer).model_dump() if r.reviewer else None,
+            "sample_works": [sample_map[wid] for wid in (r.sample_work_ids or []) if wid in sample_map],
+        }
+        for r in rows
+    ]
+
+
+@router.post("/featured-applications/{app_id}/review")
+async def admin_review_featured_application(
+    app_id: int,
+    body: FeaturedApplicationReviewRequest,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    admin: User = Depends(admin_dep),
+    db: AsyncSession = Depends(get_db),
+):
+    app_row = (
+        await db.execute(select(FeaturedAuthorApplication).where(FeaturedAuthorApplication.id == app_id))
+    ).scalar_one_or_none()
+    if not app_row:
+        raise HTTPException(status_code=404, detail="申请记录不存在")
+    if app_row.status != FeaturedApplicationStatus.PENDING.value:
+        raise HTTPException(status_code=400, detail="该申请已被处理，请勿重复审批")
+
+    clean_note = sanitize_plain_text(body.note or "")[:1000] or None
+    if body.action == "reject" and not clean_note:
+        raise HTTPException(status_code=400, detail="拒绝申请请填写说明，方便作者了解原因")
+
+    applicant = (await db.execute(select(User).where(User.id == app_row.user_id))).scalar_one_or_none()
+    if not applicant:
+        raise HTTPException(status_code=404, detail="申请用户不存在")
+
+    now = datetime.now(timezone.utc)
+    approved = body.action == "approve"
+    app_row.status = FeaturedApplicationStatus.APPROVED.value if approved else FeaturedApplicationStatus.REJECTED.value
+    app_row.reviewer_id = admin.id
+    app_row.review_note = clean_note
+    app_row.reviewed_at = now
+
+    if approved and UserRole(applicant.role) == UserRole.AUTHOR:
+        applicant.role = UserRole.FEATURED_AUTHOR.value
+
+    await record_audit(
+        db,
+        actor_id=admin.id,
+        action=f"review_featured_application_{body.action}",
+        target_type="featured_application",
+        target_id=app_row.id,
+        detail={"applicant_id": applicant.id, "applicant_nickname": applicant.nickname, "note": clean_note},
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+
+    background_tasks.add_task(
+        notify_featured_application_result_background,
+        applicant_email=applicant.email,
+        applicant_nickname=applicant.nickname,
+        approved=approved,
+        note=clean_note,
+    )
+    return {
+        "message": f"已通过 {applicant.nickname} 的特约作者申请并升级身份" if approved else f"已拒绝 {applicant.nickname} 的申请",
+        "status": app_row.status,
+    }
 
 
 # ---------- Categories Management ----------

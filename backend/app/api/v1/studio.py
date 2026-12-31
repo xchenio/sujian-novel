@@ -17,6 +17,7 @@ from app.models import (
     Category,
     Chapter,
     ChapterContent,
+    FeaturedAuthorApplication,
     ReviewRecord,
     Tag,
     User,
@@ -27,13 +28,14 @@ from app.models.enums import (
     CategoryScope,
     EDITOR_ROLES,
     EXEMPT_REVIEW_ROLES,
+    FeaturedApplicationStatus,
     SerialStatus,
     UserRole,
     WorkStatus,
     WorkType,
 )
 from app.schemas.auth import UserBrief
-from app.schemas.community import ReviewRecordOut, TagCreateRequest
+from app.schemas.community import FeaturedApplicationCreateRequest, ReviewRecordOut, TagCreateRequest
 from app.schemas.work import (
     ChapterCreateRequest,
     ChapterDraftSaveRequest,
@@ -48,7 +50,7 @@ from app.schemas.work import (
     WorkCreateRequest,
     WorkUpdateRequest,
 )
-from app.services.email import notify_reviewers_background
+from app.services.email import notify_featured_application_background, notify_reviewers_background
 from app.services.storage import generate_dated_upload_target, save_image_dual
 from app.services.work_helpers import (
     build_work_cards,
@@ -1051,3 +1053,126 @@ async def list_my_review_records(
         )
         for r in rows
     ]
+
+
+@router.get("/featured-application")
+async def get_my_featured_application_status(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    apps = (
+        await db.execute(
+            select(FeaturedAuthorApplication)
+            .where(FeaturedAuthorApplication.user_id == user.id)
+            .order_by(desc(FeaturedAuthorApplication.created_at))
+            .limit(20)
+        )
+    ).scalars().all()
+
+    pub_works = (
+        await db.execute(
+            select(Work)
+            .where(Work.author_id == user.id, Work.status == WorkStatus.PUBLISHED.value)
+            .order_by(desc(func.coalesce(Work.last_chapter_at, Work.published_at)))
+            .limit(30)
+        )
+    ).scalars().all()
+    work_map = {w.id: {"id": w.id, "title": w.title, "work_type": w.work_type, "word_count": w.word_count} for w in pub_works}
+
+    has_pending = any(a.status == FeaturedApplicationStatus.PENDING.value for a in apps)
+    is_author = UserRole(user.role) == UserRole.AUTHOR
+
+    return {
+        "role": user.role,
+        "can_apply": is_author and not has_pending,
+        "has_pending": has_pending,
+        "published_works": list(work_map.values()),
+        "applications": [
+            {
+                "id": a.id,
+                "reason": a.reason,
+                "sample_works": [work_map[wid] for wid in (a.sample_work_ids or []) if wid in work_map],
+                "status": a.status,
+                "review_note": a.review_note,
+                "reviewer": UserBrief.model_validate(a.reviewer) if a.reviewer else None,
+                "created_at": a.created_at,
+                "reviewed_at": a.reviewed_at,
+            }
+            for a in apps
+        ],
+    }
+
+
+@router.post("/featured-application", status_code=status.HTTP_201_CREATED)
+async def submit_featured_application(
+    body: FeaturedApplicationCreateRequest,
+    background_tasks: BackgroundTasks,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    enforce_rate_limit(f"featured_apply:{user.id}", limit=5, window_seconds=86400, detail="申请提交过于频繁，请明日再试")
+
+    if UserRole(user.role) != UserRole.AUTHOR:
+        raise HTTPException(status_code=400, detail="你当前身份已具备免审核直出权益，无需重复申请特约作者")
+
+    existing_pending = (
+        await db.execute(
+            select(FeaturedAuthorApplication.id)
+            .where(
+                FeaturedAuthorApplication.user_id == user.id,
+                FeaturedAuthorApplication.status == FeaturedApplicationStatus.PENDING.value,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if existing_pending:
+        raise HTTPException(status_code=409, detail="你已有一条正在审批中的申请，请耐心等待超级管理员处理")
+
+    clean_reason = sanitize_plain_text(body.reason)[:1500]
+    if len(clean_reason) < 10:
+        raise HTTPException(status_code=400, detail="申请说明至少填写 10 个字，方便站长了解你的创作经历")
+
+    # Verify sample works belong to current user
+    valid_sample_ids: list[int] = []
+    if body.sample_work_ids:
+        owned_ids = set(
+            (
+                await db.execute(
+                    select(Work.id).where(
+                        Work.author_id == user.id,
+                        Work.status == WorkStatus.PUBLISHED.value,
+                        Work.id.in_(body.sample_work_ids[:5]),
+                    )
+                )
+            ).scalars().all()
+        )
+        valid_sample_ids = [wid for wid in body.sample_work_ids[:5] if wid in owned_ids]
+
+    pub_count = int(
+        (
+            await db.execute(
+                select(func.count(Work.id)).where(
+                    Work.author_id == user.id, Work.status == WorkStatus.PUBLISHED.value
+                )
+            )
+        ).scalar_one()
+    )
+
+    app_row = FeaturedAuthorApplication(
+        user_id=user.id,
+        reason=clean_reason,
+        sample_work_ids=valid_sample_ids,
+        status=FeaturedApplicationStatus.PENDING.value,
+    )
+    db.add(app_row)
+    await db.commit()
+    await db.refresh(app_row)
+
+    background_tasks.add_task(
+        notify_featured_application_background,
+        applicant_nickname=user.nickname,
+        applicant_email=user.email,
+        published_works=pub_count,
+        reason=clean_reason,
+    )
+    return {"id": app_row.id, "status": app_row.status, "message": "特约作者申请已提交，请等待超级管理员审批"}

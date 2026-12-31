@@ -77,6 +77,23 @@
       </div>
     </section>
 
+    <!-- Featured Author Application CTA (Regular Authors Only) -->
+    <section
+      v-if="user && user.role === 'author'"
+      class="flex flex-col justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 sm:flex-row sm:items-center"
+    >
+      <div class="text-xs">
+        <div class="font-semibold text-amber-900">申请成为「特约作者」</div>
+        <p class="mt-0.5 text-amber-800/90">通过超级管理员审批后，发布新作品与连载章节均可免审核直接上线，并获得专属身份徽章。</p>
+      </div>
+      <NuxtLink
+        to="/studio/featured-apply"
+        class="shrink-0 rounded-xl bg-amber-800 px-4 py-2 text-center text-xs font-medium text-white transition hover:bg-amber-900"
+      >
+        前往申请 →
+      </NuxtLink>
+    </section>
+
     <!-- Card 1: Basic Profile -->
     <form class="space-y-4 rounded-2xl border border-paper-300/80 bg-white p-5 sm:p-6" @submit.prevent="saveProfile">
       <div>

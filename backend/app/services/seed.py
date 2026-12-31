@@ -103,6 +103,8 @@ async def seed_initial_data(db: AsyncSession) -> None:
             "notify_selected_users": False,
             "selected_user_ids": [],
             "notify_author_on_approve": True,
+            "notify_super_admin_on_featured_apply": True,
+            "notify_applicant_on_featured_review": True,
         },
         "security": dict(DEFAULT_SECURITY_CONFIG),
     }

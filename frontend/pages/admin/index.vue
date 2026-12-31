@@ -581,6 +581,12 @@
           <div class="flex shrink-0 flex-wrap items-center gap-1.5 text-xs">
             <button
               class="rounded-lg border border-paper-300 bg-paper-50 px-2.5 py-1 text-ink-700 transition hover:border-ink-900 hover:bg-white"
+              @click="openMetaModal(w)"
+            >
+              改作者/时间
+            </button>
+            <button
+              class="rounded-lg border border-paper-300 bg-paper-50 px-2.5 py-1 text-ink-700 transition hover:border-ink-900 hover:bg-white"
               @click="openMetricsModal(w)"
             >
               调浏览/点赞
@@ -677,6 +683,76 @@
         </div>
       </form>
     </div>
+
+    <!-- Adjust Work Author & Published Time Modal -->
+    <div v-if="metaWork" class="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div class="absolute inset-0 bg-black/40 backdrop-blur-[1px]" @click="metaWork = null" />
+      <form
+        class="relative z-10 w-full max-w-md space-y-4 rounded-2xl border border-paper-300 bg-white p-6 shadow-2xl"
+        @submit.prevent="saveWorkMeta"
+      >
+        <div>
+          <h3 class="font-serif text-lg font-semibold text-ink-900">调整作品作者与发布时间</h3>
+          <p class="mt-0.5 truncate text-xs text-ink-500">《{{ metaWork.title }}》</p>
+        </div>
+
+        <div class="space-y-3.5">
+          <div>
+            <label class="mb-1 block text-xs font-medium text-ink-700">所属作者</label>
+            <input
+              v-model="authorSearch"
+              type="search"
+              placeholder="输入昵称或邮箱快速筛选作者..."
+              class="mb-2 w-full rounded-xl border border-paper-300 bg-paper-50 px-3 py-1.5 text-xs focus:border-ink-900 focus:bg-white focus:outline-none"
+            />
+            <select
+              v-model.number="metaForm.author_id"
+              required
+              class="w-full rounded-xl border border-paper-300 bg-paper-50 px-3 py-2 text-sm focus:border-ink-900 focus:bg-white focus:outline-none"
+            >
+              <option v-for="u in filteredAdminUsers" :key="u.id" :value="u.id">
+                {{ u.nickname }}（{{ u.email }}）
+              </option>
+            </select>
+          </div>
+
+          <div>
+            <label class="mb-1 block text-xs font-medium text-ink-700">发布时间（本地时间）</label>
+            <input
+              v-model="metaForm.published_at_local"
+              type="datetime-local"
+              class="w-full rounded-xl border border-paper-300 bg-paper-50 px-3.5 py-2 text-sm focus:border-ink-900 focus:bg-white focus:outline-none"
+            />
+            <p class="mt-1 text-[11px] text-ink-400">留空则不修改原发布时间；修改后首页按发布/更新时间排序会自动生效。</p>
+          </div>
+
+          <label
+            v-if="metaWork.work_type === 'collection'"
+            class="flex cursor-pointer items-center gap-2 rounded-xl border border-paper-200 bg-paper-50/70 px-3 py-2 text-xs text-ink-700"
+          >
+            <input v-model="metaForm.sync_last_chapter_at" type="checkbox" class="h-4 w-4 accent-ink-900" />
+            <span>同步调整文集「最近更新时间」（用于调整首页排序位置）</span>
+          </label>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            class="rounded-xl border border-paper-300 px-4 py-2 text-xs text-ink-600"
+            @click="metaWork = null"
+          >
+            取消
+          </button>
+          <button
+            type="submit"
+            :disabled="savingMeta"
+            class="rounded-xl bg-ink-900 px-4 py-2 text-xs font-medium text-paper-50 hover:bg-ink-700 disabled:opacity-50"
+          >
+            {{ savingMeta ? '保存中...' : '保存修改' }}
+          </button>
+        </div>
+      </form>
+    </div>
   </div>
 </template>
 
@@ -692,7 +768,7 @@ import {
   ShieldCheck,
   Users,
 } from 'lucide-vue-next'
-import type { WorkCard } from '~/types'
+import type { AdminUser, WorkCard } from '~/types'
 
 definePageMeta({ layout: 'dashboard', middleware: 'admin' })
 
@@ -718,6 +794,7 @@ interface AdminOverviewData {
     drafts_total: number
     total_words: number
     pending_reviews: number
+    pending_featured_applications?: number
     comments_total: number
     views_total: number
     likes_total: number
@@ -782,9 +859,84 @@ const q = ref('')
 const workFilter = ref<'all' | 'published' | 'featured' | 'single' | 'collection'>('all')
 const editingWork = ref<WorkCard | null>(null)
 const savingMetrics = ref(false)
+const metaWork = ref<WorkCard | null>(null)
+const savingMeta = ref(false)
+const adminUsers = ref<AdminUser[]>([])
+const authorSearch = ref('')
+const metaForm = reactive({
+  author_id: 0,
+  published_at_local: '',
+  sync_last_chapter_at: true,
+})
 const testingQiniu = ref(false)
 const qiniuProbeMsg = ref('')
 const metricsForm = reactive({ view_count: 0, like_count: 0 })
+
+const filteredAdminUsers = computed(() => {
+  const kw = authorSearch.value.trim().toLowerCase()
+  const list = adminUsers.value
+  if (!kw) return list
+  const matched = list.filter(
+    (u) => u.nickname.toLowerCase().includes(kw) || u.email.toLowerCase().includes(kw),
+  )
+  // Always keep currently selected author selectable
+  if (metaForm.author_id && !matched.some((u) => u.id === metaForm.author_id)) {
+    const cur = list.find((u) => u.id === metaForm.author_id)
+    if (cur) matched.unshift(cur)
+  }
+  return matched
+})
+
+function toDatetimeLocalValue(iso?: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+async function openMetaModal(w: WorkCard) {
+  metaWork.value = w
+  authorSearch.value = ''
+  metaForm.author_id = w.author.id
+  metaForm.published_at_local = toDatetimeLocalValue(w.published_at || w.created_at)
+  metaForm.sync_last_chapter_at = true
+  if (adminUsers.value.length === 0) {
+    try {
+      adminUsers.value = await request<AdminUser[]>('/admin/users')
+    } catch {
+      adminUsers.value = []
+    }
+  }
+}
+
+async function saveWorkMeta() {
+  if (!metaWork.value) return
+  savingMeta.value = true
+  try {
+    const payload: Record<string, any> = {
+      author_id: metaForm.author_id,
+      sync_last_chapter_at: metaForm.sync_last_chapter_at,
+    }
+    if (metaForm.published_at_local) {
+      const parsed = new Date(metaForm.published_at_local)
+      if (!Number.isNaN(parsed.getTime())) {
+        payload.published_at = parsed.toISOString()
+      }
+    }
+    await request(`/admin/works/${metaWork.value.id}/meta`, {
+      method: 'PATCH',
+      body: payload,
+    })
+    toast.success('作品作者与发布时间已更新')
+    metaWork.value = null
+    await loadAll()
+  } catch (err) {
+    toast.error(extractErrorMessage(err, '更新失败'))
+  } finally {
+    savingMeta.value = false
+  }
+}
 
 async function quickTestQiniu() {
   testingQiniu.value = true

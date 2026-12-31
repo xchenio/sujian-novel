@@ -61,3 +61,9 @@ class VerificationPurpose(str, Enum):
     REGISTER = "register"
     RESET_PASSWORD = "reset_password"
     CHANGE_EMAIL = "change_email"
+
+
+class FeaturedApplicationStatus(str, Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"

@@ -96,6 +96,8 @@ async def get_review_notification_config(db: AsyncSession) -> dict:
         "notify_selected_users": False,
         "selected_user_ids": [],
         "notify_author_on_approve": True,
+        "notify_super_admin_on_featured_apply": True,
+        "notify_applicant_on_featured_review": True,
     }
     if setting and isinstance(setting.value, dict):
         defaults.update(setting.value)
@@ -250,3 +252,119 @@ async def notify_author_approved_background(
             await send_plain_email(db, author_email, subject, body)
     except Exception as exc:
         logger.error("Failed sending approval email to %s: %s", author_email, exc)
+
+
+async def resolve_super_admin_emails(db: AsyncSession, cfg: dict) -> list[str]:
+    recipients: set[str] = set()
+    raw = str(cfg.get("super_admin_email") or "").strip()
+    for piece in _EMAIL_SPLIT_RE.split(raw):
+        addr = piece.strip().lower()
+        if "@" in addr and "." in addr.split("@")[-1]:
+            recipients.add(addr)
+    if not recipients:
+        admin_emails = (
+            await db.execute(
+                select(User.email).where(
+                    User.role == UserRole.SUPER_ADMIN.value,
+                    User.is_active.is_(True),
+                )
+            )
+        ).scalars().all()
+        for addr in admin_emails:
+            if addr:
+                recipients.add(addr.lower())
+    return sorted(recipients)
+
+
+async def notify_featured_application_background(
+    *,
+    applicant_nickname: str,
+    applicant_email: str,
+    published_works: int,
+    reason: str,
+) -> None:
+    """Notify super admin(s) by email when an author applies for Featured Author status."""
+    try:
+        async with AsyncSessionLocal() as db:
+            cfg = await get_review_notification_config(db)
+            if not cfg.get("notify_super_admin_on_featured_apply", True):
+                return
+            recipients = await resolve_super_admin_emails(db, cfg)
+            if not recipients:
+                return
+
+            site_row = (
+                await db.execute(select(SiteSetting).where(SiteSetting.key == "site_info"))
+            ).scalar_one_or_none()
+            site_name = (
+                site_row.value.get("site_name")
+                if site_row and isinstance(site_row.value, dict) and site_row.value.get("site_name")
+                else settings.APP_NAME
+            )
+
+            excerpt = reason.strip()[:300]
+            subject = f"【{site_name}】有作者申请成为特约作者：{applicant_nickname}"
+            body = (
+                f"你好：\n\n"
+                f"站点收到一条新的「特约作者」资格申请，请登录后台「超级管理员 → 用户与身份 → 特约作者申请」审批。\n\n"
+                f"· 申请作者：{applicant_nickname}（{applicant_email}）\n"
+                f"· 已发布作品数：{published_works} 部\n"
+                f"· 申请说明：{excerpt}\n\n"
+                f"—— {site_name}"
+            )
+            for addr in recipients:
+                try:
+                    await send_plain_email(db, addr, subject, body)
+                except Exception as exc:
+                    logger.error("Failed sending featured-apply email to %s: %s", addr, exc)
+    except Exception as exc:
+        logger.error("Background featured application alert failed: %s", exc)
+
+
+async def notify_featured_application_result_background(
+    *,
+    applicant_email: str,
+    applicant_nickname: str,
+    approved: bool,
+    note: str | None = None,
+) -> None:
+    """Notify applicant by email after super admin approves or rejects their Featured Author application."""
+    if not applicant_email:
+        return
+    try:
+        async with AsyncSessionLocal() as db:
+            cfg = await get_review_notification_config(db)
+            if not cfg.get("notify_applicant_on_featured_review", True):
+                return
+
+            site_row = (
+                await db.execute(select(SiteSetting).where(SiteSetting.key == "site_info"))
+            ).scalar_one_or_none()
+            site_name = (
+                site_row.value.get("site_name")
+                if site_row and isinstance(site_row.value, dict) and site_row.value.get("site_name")
+                else settings.APP_NAME
+            )
+
+            if approved:
+                subject = f"【{site_name}】恭喜！你的特约作者申请已通过"
+                note_line = f"\n· 站长寄语：{note}\n" if note else "\n"
+                body = (
+                    f"{applicant_nickname} 你好：\n\n"
+                    f"恭喜你！超级管理员已批准你的「特约作者」申请。\n"
+                    f"现在你发布新作品、连载章节及修订内容都将享受免审核直出权益。{note_line}\n"
+                    f"期待你的更多精彩作品！\n"
+                    f"—— {site_name}"
+                )
+            else:
+                subject = f"【{site_name}】关于你的特约作者申请审批结果"
+                note_line = f"\n· 审批反馈：{note}\n" if note else "\n"
+                body = (
+                    f"{applicant_nickname} 你好：\n\n"
+                    f"感谢你提交「特约作者」申请，本次审批暂未通过。{note_line}\n"
+                    f"你随时可以继续创作并在工作台重新提交申请。\n"
+                    f"—— {site_name}"
+                )
+            await send_plain_email(db, applicant_email, subject, body)
+    except Exception as exc:
+        logger.error("Failed sending featured-result email to %s: %s", applicant_email, exc)

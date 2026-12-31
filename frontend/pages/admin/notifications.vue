@@ -129,6 +129,34 @@
         </label>
       </section>
 
+      <!-- Featured Author Application Notifications -->
+      <section class="space-y-3 rounded-2xl border border-paper-300/80 bg-white p-5 sm:p-6">
+        <div>
+          <h2 class="text-sm font-semibold text-ink-900">特约作者申请邮件通知</h2>
+          <p class="mt-0.5 text-xs text-ink-400">
+            有普通作者提交「特约作者」申请时，自动向超级管理员发信提醒（优先发至上方「超级管理员接收邮箱」，留空则发至站内超管账号邮箱）
+          </p>
+        </div>
+        <div class="space-y-2.5 text-sm">
+          <label class="flex cursor-pointer items-center justify-between rounded-xl border border-paper-200 bg-paper-50/60 px-4 py-3">
+            <span class="font-medium text-ink-900">收到特约作者申请时，向超级管理员发送提醒邮件</span>
+            <input
+              v-model="reviewNotify.notify_super_admin_on_featured_apply"
+              type="checkbox"
+              class="h-4 w-4 accent-ink-900"
+            />
+          </label>
+          <label class="flex cursor-pointer items-center justify-between rounded-xl border border-paper-200 bg-paper-50/60 px-4 py-3">
+            <span class="font-medium text-ink-900">特约作者申请审批后，将结果邮件通知申请作者</span>
+            <input
+              v-model="reviewNotify.notify_applicant_on_featured_review"
+              type="checkbox"
+              class="h-4 w-4 accent-ink-900"
+            />
+          </label>
+        </div>
+      </section>
+
       <!-- SMTP Server Settings -->
       <section class="space-y-4 rounded-2xl border border-paper-300/80 bg-white p-5 sm:p-6">
         <div>
@@ -208,6 +236,8 @@ const reviewNotify = reactive<{
   notify_selected_users: boolean
   selected_user_ids: number[]
   notify_author_on_approve: boolean
+  notify_super_admin_on_featured_apply: boolean
+  notify_applicant_on_featured_review: boolean
 }>({
   enabled: false,
   notify_super_admin: true,
@@ -216,6 +246,8 @@ const reviewNotify = reactive<{
   notify_selected_users: false,
   selected_user_ids: [],
   notify_author_on_approve: true,
+  notify_super_admin_on_featured_apply: true,
+  notify_applicant_on_featured_review: true,
 })
 
 // Strictly editors & super_admins only
@@ -269,6 +301,12 @@ onMounted(async () => {
       reviewNotify.notify_author_on_approve = Boolean(
         cfg.review_notifications.notify_author_on_approve ?? true,
       )
+      reviewNotify.notify_super_admin_on_featured_apply = Boolean(
+        cfg.review_notifications.notify_super_admin_on_featured_apply ?? true,
+      )
+      reviewNotify.notify_applicant_on_featured_review = Boolean(
+        cfg.review_notifications.notify_applicant_on_featured_review ?? true,
+      )
     }
     loaded.value = true
   } catch (err) {
@@ -293,6 +331,8 @@ async function save(silent = false) {
           notify_selected_users: reviewNotify.notify_selected_users,
           selected_user_ids: cleanSelectedIds,
           notify_author_on_approve: reviewNotify.notify_author_on_approve,
+          notify_super_admin_on_featured_apply: reviewNotify.notify_super_admin_on_featured_apply,
+          notify_applicant_on_featured_review: reviewNotify.notify_applicant_on_featured_review,
         },
       },
     })

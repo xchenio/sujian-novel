@@ -119,6 +119,22 @@ class AdminWorkMetricsUpdate(BaseModel):
     like_count: int | None = Field(default=None, ge=0, le=100_000_000)
 
 
+class AdminWorkMetaUpdate(BaseModel):
+    author_id: int | None = Field(default=None, ge=1)
+    published_at: datetime | None = None
+    sync_last_chapter_at: bool = True
+
+
+class FeaturedApplicationCreateRequest(BaseModel):
+    reason: str = Field(..., min_length=10, max_length=1500)
+    sample_work_ids: list[int] = Field(default_factory=list, max_length=5)
+
+
+class FeaturedApplicationReviewRequest(BaseModel):
+    action: str = Field(..., pattern="^(approve|reject)$")
+    note: str | None = Field(default=None, max_length=1000)
+
+
 class AdminUserOut(BaseModel):
     id: int
     email: str

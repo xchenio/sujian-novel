@@ -3,7 +3,7 @@ from sqlalchemy import Float, ForeignKey, Index, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, IDType, JSONType, UTCDateTime
-from app.models.enums import CommentStatus
+from app.models.enums import CommentStatus, FeaturedApplicationStatus
 
 
 def utcnow() -> datetime:
@@ -92,3 +92,25 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
 
     actor = relationship("User", lazy="selectin")
+
+
+class FeaturedAuthorApplication(Base):
+    __tablename__ = "featured_author_applications"
+    __table_args__ = (
+        Index("ix_featured_app_user_status", "user_id", "status", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(IDType, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(IDType, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    sample_work_ids: Mapped[list | None] = mapped_column(JSONType, nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default=FeaturedApplicationStatus.PENDING.value, index=True
+    )
+    reviewer_id: Mapped[int | None] = mapped_column(IDType, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    review_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+
+    applicant = relationship("User", foreign_keys=[user_id], lazy="selectin")
+    reviewer = relationship("User", foreign_keys=[reviewer_id], lazy="selectin")
