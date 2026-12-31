@@ -154,9 +154,15 @@ async def seed_initial_data(db: AsyncSession) -> None:
             seeded_tags[slug] = t
         await db.flush()
 
-    # 5. Seed starter sample works (1 single + 1 collection with 2 chapters) if works table is empty
+    # 5. Seed starter sample works (1 single + 1 collection with 2 chapters) ONCE on initial setup
+    init_setting = (
+        await db.execute(select(SiteSetting).where(SiteSetting.key == "system_init"))
+    ).scalar_one_or_none()
+    already_seeded_samples = bool(
+        init_setting and isinstance(init_setting.value, dict) and init_setting.value.get("sample_works_seeded")
+    )
     work_count = (await db.execute(select(func.count(Work.id)))).scalar_one()
-    if work_count == 0 and admin_user:
+    if work_count == 0 and admin_user and not already_seeded_samples:
         single_html = (
             "<p>冬末的雨总是下得极轻，像有人在窗纸外拿细毛笔一点一点描摹夜色。巷口那家只在九点以后亮灯的旧书铺，门楣上的木牌已经褪得发白，只剩半个「笺」字还勉强辨得出轮廓。</p>"
             "<p>我推门进去时，铜铃没有响——老板上周说它太吵，用一截棉线把铃舌系住了。屋里很暖，煤炉上坐着一把紫砂壶，水汽顺着书架爬上去，把上层那些平装旧书熏出淡淡的纸香。</p>"
@@ -262,6 +268,18 @@ async def seed_initial_data(db: AsyncSession) -> None:
             if t:
                 db.add(WorkTag(work_id=col_work.id, tag_id=t.id))
                 t.usage_count += 1
+
+    if not already_seeded_samples:
+        if init_setting:
+            init_setting.value = {**(init_setting.value or {}), "sample_works_seeded": True}
+        else:
+            db.add(
+                SiteSetting(
+                    key="system_init",
+                    value={"sample_works_seeded": True},
+                    updated_by=admin_user.id if admin_user else None,
+                )
+            )
 
     # 6. Reconcile chapter & collection word counts and latest chapter timestamps on startup
     ch_rows = (
