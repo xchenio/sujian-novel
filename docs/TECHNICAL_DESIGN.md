@@ -315,7 +315,10 @@ stateDiagram-v2
 | `POST /auth/logout` | 吊销当前 Refresh Token 并清除 Cookie |
 | `POST /auth/reset-password` | 邮箱验证码重置密码并吊销所有历史会话 |
 | `GET /auth/session` | 静默会话探测（访客与登录态均返回 HTTP 200，避免 SSR 401 噪音） |
-| `GET /auth/me` · `PATCH /auth/me` | 读取/更新当前用户昵称、简介与头像 |
+| `GET /auth/me` · `PATCH /auth/me` · `POST /auth/me/avatar` | 个人中心：读取/更新昵称与简介、上传 `256×256` WebP 头像（走七牛云+本地双存） |
+| `POST /auth/change-password` | 校验原密码后修改密码，自动保持当前设备会话并踢下其他旧设备 |
+| `POST /auth/change-email/send-code` · `POST /auth/change-email/confirm` | 校验当前密码并向新邮箱发送 6 位验证码完成安全换绑 |
+| `GET /auth/sessions` · `POST /auth/sessions/revoke-others` | 查看活跃登录设备列表 / 一键退出其他所有设备 |
 
 ### 10.3 创作工作台（`/studio`，需登录）
 | 方法与路径 | 说明 |
@@ -350,7 +353,7 @@ stateDiagram-v2
 - `POST /admin/settings/test-review-email` · `POST /admin/uploads/logo` · `POST /admin/quotes/test`：测试审稿邮件、上传站点图标、并发测速一言接口池；
 - `POST /admin/storage/test-qiniu` · `POST /admin/storage/sync-qiniu`：七牛云上传+外链回读探活、一键同步本地历史图片；
 - `GET /admin/comments/pending` · `POST /admin/comments/{id}/moderate`：待审评论队列查看与一键放行/拦截删除；
-- `GET /admin/audit-logs`：全站管理操作审计日志。
+- `GET /admin/audit-logs` · `PUT /admin/audit-logs/retention` · `POST /admin/audit-logs/cleanup`：服务端数字分页/搜索/按操作筛选审计日志、配置自动留存天数（默认永久）及手动一键清理历史日志。
 
 ---
 

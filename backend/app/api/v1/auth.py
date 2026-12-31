@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
-from sqlalchemy import func, select
+from io import BytesIO
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
+from PIL import Image, ImageOps
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -24,6 +26,9 @@ from app.models import EmailVerificationCode, RefreshToken, User
 from app.models.enums import UserRole, VerificationPurpose
 from app.schemas.auth import (
     AuthResponse,
+    ChangeEmailConfirmRequest,
+    ChangeEmailSendCodeRequest,
+    ChangePasswordRequest,
     LoginRequest,
     ProfileUpdateRequest,
     RegisterRequest,
@@ -31,6 +36,7 @@ from app.schemas.auth import (
     SendCodeRequest,
     SendCodeResponse,
     UserMe,
+    UserSessionOut,
 )
 from app.services.anti_abuse import (
     check_honeypot,
@@ -41,6 +47,7 @@ from app.services.anti_abuse import (
     verify_human_challenge,
 )
 from app.services.email import send_verification_email
+from app.services.storage import generate_dated_upload_target, save_image_dual
 from app.services.work_helpers import get_feature_flags
 
 router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -400,7 +407,223 @@ async def update_me(
     if body.bio is not None:
         user.bio = sanitize_plain_text(body.bio)[:300]
     if body.avatar_url is not None:
-        user.avatar_url = sanitize_safe_url(body.avatar_url, allow_relative=True, max_len=500)
+        raw_av = body.avatar_url.strip()
+        user.avatar_url = sanitize_safe_url(raw_av, allow_relative=True, max_len=500) if raw_av else None
     await db.commit()
     await db.refresh(user)
     return UserMe.model_validate(user)
+
+
+@router.post("/me/avatar")
+async def upload_my_avatar(
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    enforce_rate_limit(f"avatar_upload:{user.id}", limit=15, window_seconds=300, detail="上传头像过于频繁，请稍后再试")
+    if not file.content_type or not file.content_type.startswith("image/"):
+        raise HTTPException(status_code=400, detail="仅支持上传 PNG / JPG / WebP 图片")
+
+    raw = await file.read()
+    if len(raw) > 3 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="头像图片不能超过 3MB")
+
+    try:
+        img = Image.open(BytesIO(raw))
+        img = ImageOps.exif_transpose(img).convert("RGB")
+        img = ImageOps.fit(img, (256, 256), method=Image.Resampling.LANCZOS)
+        buf = BytesIO()
+        img.save(buf, format="WEBP", quality=88, method=4)
+        webp_bytes = buf.getvalue()
+    except Exception:
+        raise HTTPException(status_code=400, detail="无法解析该图片文件，请换一张 JPG/PNG/WebP 图片")
+
+    rel_dir, filename = generate_dated_upload_target("avatars", "webp")
+    stored = await save_image_dual(db, subdir=rel_dir, filename=filename, data=webp_bytes, content_type="image/webp")
+    user.avatar_url = stored["url"]
+    await db.commit()
+    await db.refresh(user)
+    return {"url": stored["url"], "user": UserMe.model_validate(user)}
+
+
+@router.post("/change-password")
+async def change_my_password(
+    body: ChangePasswordRequest,
+    request: Request,
+    response: Response,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    enforce_rate_limit(f"change_pw:{user.id}", limit=10, window_seconds=600, detail="修改密码操作过于频繁，请稍后再试")
+    if not verify_password(body.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="当前密码不正确")
+    if body.new_password == body.current_password:
+        raise HTTPException(status_code=400, detail="新密码不能与当前密码相同")
+
+    now = datetime.now(timezone.utc)
+    user.password_hash = hash_password(body.new_password)
+
+    # Revoke all existing sessions across devices, then re-issue a fresh session for current device
+    tokens = (
+        await db.execute(
+            select(RefreshToken).where(
+                RefreshToken.user_id == user.id,
+                RefreshToken.revoked_at.is_(None),
+            )
+        )
+    ).scalars().all()
+    for t in tokens:
+        t.revoked_at = now
+
+    await _issue_session(db, response, request, user)
+    return {"message": "密码修改成功，其他设备已自动下线"}
+
+
+@router.post("/change-email/send-code", response_model=SendCodeResponse)
+async def send_change_email_code(
+    body: ChangeEmailSendCodeRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    ip = _client_ip(request)
+    sec_cfg = await get_security_config(db)
+    check_ip_blocked(sec_cfg, ip)
+    enforce_rate_limit(f"change_email_user:{user.id}", limit=8, window_seconds=3600, detail="换绑验证码请求过于频繁，请稍后再试")
+
+    if not verify_password(body.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="当前密码不正确")
+
+    new_email = body.new_email.lower().strip()
+    if new_email == user.email.lower():
+        raise HTTPException(status_code=400, detail="新邮箱不能与当前绑定邮箱相同")
+
+    check_registration_email_policy(sec_cfg, new_email)
+
+    conflict = (await db.execute(select(User.id).where(User.email == new_email))).scalar_one_or_none()
+    if conflict:
+        raise HTTPException(status_code=409, detail="该邮箱已被其他账号使用")
+
+    now = datetime.now(timezone.utc)
+    one_min_ago = now - timedelta(seconds=60)
+    recent = (
+        await db.execute(
+            select(EmailVerificationCode.id)
+            .where(
+                EmailVerificationCode.email == new_email,
+                EmailVerificationCode.purpose == VerificationPurpose.CHANGE_EMAIL.value,
+                EmailVerificationCode.created_at >= one_min_ago,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if recent:
+        raise HTTPException(status_code=429, detail="发送过于频繁，请 60 秒后再试")
+
+    code = generate_otp_code(6)
+    db.add(
+        EmailVerificationCode(
+            email=new_email,
+            purpose=VerificationPurpose.CHANGE_EMAIL.value,
+            code_hash=hash_token(f"{new_email}:{VerificationPurpose.CHANGE_EMAIL.value}:{code}"),
+            ip_address=ip,
+            expires_at=now + timedelta(minutes=10),
+        )
+    )
+    await db.commit()
+
+    sent_real = await send_verification_email(db, new_email, code, VerificationPurpose.CHANGE_EMAIL.value)
+    return SendCodeResponse(
+        message="验证码已发送至新邮箱，10 分钟内有效" if sent_real else "本地开发模式：换绑验证码已生成（请查看页面提示或后端终端）",
+        dev_code=code if (settings.EMAIL_DEV_MODE and not sent_real) else None,
+    )
+
+
+@router.post("/change-email/confirm", response_model=UserMe)
+async def confirm_change_email(
+    body: ChangeEmailConfirmRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    ip = _client_ip(request)
+    if not verify_password(body.current_password, user.password_hash):
+        raise HTTPException(status_code=400, detail="当前密码不正确")
+
+    new_email = body.new_email.lower().strip()
+    if new_email == user.email.lower():
+        raise HTTPException(status_code=400, detail="新邮箱不能与当前绑定邮箱相同")
+
+    conflict = (await db.execute(select(User.id).where(User.email == new_email, User.id != user.id))).scalar_one_or_none()
+    if conflict:
+        raise HTTPException(status_code=409, detail="该邮箱已被其他账号使用")
+
+    await _verify_and_consume_code(db, new_email, VerificationPurpose.CHANGE_EMAIL, body.code, ip=ip)
+
+    now = datetime.now(timezone.utc)
+    user.email = new_email
+    user.email_verified_at = now
+    await db.commit()
+    await db.refresh(user)
+    return UserMe.model_validate(user)
+
+
+@router.get("/sessions", response_model=list[UserSessionOut])
+async def list_my_sessions(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    raw_refresh = request.cookies.get(REFRESH_COOKIE_NAME)
+    current_hash = hash_token(raw_refresh) if raw_refresh else None
+
+    rows = (
+        await db.execute(
+            select(RefreshToken)
+            .where(
+                RefreshToken.user_id == user.id,
+                RefreshToken.revoked_at.is_(None),
+                RefreshToken.expires_at > now,
+            )
+            .order_by(desc(RefreshToken.created_at))
+            .limit(20)
+        )
+    ).scalars().all()
+
+    return [
+        UserSessionOut(
+            id=r.id,
+            user_agent=r.user_agent,
+            ip_address=r.ip_address,
+            created_at=r.created_at,
+            expires_at=r.expires_at,
+            is_current=bool(current_hash and r.token_hash == current_hash),
+        )
+        for r in rows
+    ]
+
+
+@router.post("/sessions/revoke-others")
+async def revoke_other_sessions(
+    request: Request,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    raw_refresh = request.cookies.get(REFRESH_COOKIE_NAME)
+    current_hash = hash_token(raw_refresh) if raw_refresh else None
+
+    stmt = select(RefreshToken).where(
+        RefreshToken.user_id == user.id,
+        RefreshToken.revoked_at.is_(None),
+        RefreshToken.expires_at > now,
+    )
+    if current_hash:
+        stmt = stmt.where(RefreshToken.token_hash != current_hash)
+
+    rows = (await db.execute(stmt)).scalars().all()
+    for r in rows:
+        r.revoked_at = now
+    await db.commit()
+    return {"message": f"已安全退出其他 {len(rows)} 台登录设备", "revoked_count": len(rows)}

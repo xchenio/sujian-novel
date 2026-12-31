@@ -72,6 +72,7 @@ async def send_verification_email(
     subject_map = {
         "register": f"【{settings.APP_NAME}】注册邮箱验证码",
         "reset_password": f"【{settings.APP_NAME}】重置密码验证码",
+        "change_email": f"【{settings.APP_NAME}】换绑邮箱验证码",
     }
     subject = subject_map.get(purpose, f"【{settings.APP_NAME}】邮箱验证码")
     body = (

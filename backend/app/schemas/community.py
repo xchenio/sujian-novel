@@ -195,3 +195,19 @@ class AuditLogOut(BaseModel):
     ip_address: str | None = None
     actor: UserBrief | None = None
     created_at: datetime
+
+
+class PaginatedAuditLogsOut(BaseModel):
+    items: list[AuditLogOut]
+    total: int
+    page: int
+    page_size: int
+    retention_days: int = 0
+
+
+class AuditRetentionUpdateRequest(BaseModel):
+    retention_days: int = Field(..., ge=0, le=3650)
+
+
+class AuditCleanupRequest(BaseModel):
+    older_than_days: int = Field(..., ge=1, le=3650)

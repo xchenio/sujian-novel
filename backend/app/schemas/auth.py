@@ -42,6 +42,31 @@ class ProfileUpdateRequest(BaseModel):
     avatar_url: str | None = Field(default=None, max_length=500)
 
 
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=100)
+    new_password: str = Field(..., min_length=8, max_length=100)
+
+
+class ChangeEmailSendCodeRequest(BaseModel):
+    new_email: EmailStr
+    current_password: str = Field(..., min_length=1, max_length=100)
+
+
+class ChangeEmailConfirmRequest(BaseModel):
+    new_email: EmailStr
+    code: str = Field(..., min_length=4, max_length=10)
+    current_password: str = Field(..., min_length=1, max_length=100)
+
+
+class UserSessionOut(BaseModel):
+    id: int
+    user_agent: str | None = None
+    ip_address: str | None = None
+    created_at: datetime
+    expires_at: datetime
+    is_current: bool = False
+
+
 class UserBrief(BaseModel):
     id: int
     nickname: str

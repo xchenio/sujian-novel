@@ -34,10 +34,13 @@ from app.schemas.community import (
     AdminUserRoleUpdate,
     AdminUserStatusUpdate,
     AdminWorkMetricsUpdate,
+    AuditCleanupRequest,
     AuditLogOut,
+    AuditRetentionUpdateRequest,
     CategoryCreateRequest,
     CategoryUpdateRequest,
     CommentModerateRequest,
+    PaginatedAuditLogsOut,
     SiteSettingsUpdateRequest,
     TagCreateRequest,
     TagMergeRequest,
@@ -50,7 +53,11 @@ from app.services.anti_abuse import (
     get_security_config,
     sanitize_security_config,
 )
-from app.services.audit import record_audit
+from app.services.audit import (
+    get_audit_retention_days,
+    prune_audit_logs_older_than,
+    record_audit,
+)
 from app.services.email import get_review_notification_config, send_review_alert_emails
 from app.services.quote_client import clear_quote_cache, probe_many_sources
 from app.services.storage import (
@@ -1195,25 +1202,114 @@ async def admin_moderate_comment(
     return {"message": "评论已放行展示" if body.action == "approve" else "评论已拦截删除"}
 
 
-@router.get("/audit-logs", response_model=list[AuditLogOut])
+@router.get("/audit-logs", response_model=PaginatedAuditLogsOut)
 async def admin_audit_logs(
-    limit: int = Query(default=60, ge=1, le=200),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=5, le=100),
+    action: str | None = None,
+    q: str | None = None,
     _admin: User = Depends(admin_dep),
     db: AsyncSession = Depends(get_db),
 ):
-    rows = (
-        await db.execute(select(AuditLog).order_by(desc(AuditLog.created_at)).limit(limit))
-    ).scalars().all()
-    return [
-        AuditLogOut(
-            id=r.id,
-            action=r.action,
-            target_type=r.target_type,
-            target_id=r.target_id,
-            detail=r.detail,
-            ip_address=r.ip_address,
-            actor=UserBrief.model_validate(r.actor) if r.actor else None,
-            created_at=r.created_at,
+    stmt = select(AuditLog).outerjoin(User, User.id == AuditLog.actor_id)
+    count_stmt = select(func.count(AuditLog.id)).outerjoin(User, User.id == AuditLog.actor_id)
+
+    if action and action.strip():
+        act = action.strip()
+        stmt = stmt.where(AuditLog.action == act)
+        count_stmt = count_stmt.where(AuditLog.action == act)
+
+    if q and q.strip():
+        kw = f"%{q.strip()}%"
+        cond = or_(
+            AuditLog.action.ilike(kw),
+            AuditLog.target_type.ilike(kw),
+            AuditLog.ip_address.ilike(kw),
+            User.nickname.ilike(kw),
+            User.email.ilike(kw),
         )
-        for r in rows
-    ]
+        stmt = stmt.where(cond)
+        count_stmt = count_stmt.where(cond)
+
+    total = int((await db.execute(count_stmt)).scalar_one())
+    rows = (
+        await db.execute(
+            stmt.order_by(desc(AuditLog.created_at), desc(AuditLog.id))
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+        )
+    ).scalars().all()
+
+    retention_days = await get_audit_retention_days(db)
+    return PaginatedAuditLogsOut(
+        items=[
+            AuditLogOut(
+                id=r.id,
+                action=r.action,
+                target_type=r.target_type,
+                target_id=r.target_id,
+                detail=r.detail,
+                ip_address=r.ip_address,
+                actor=UserBrief.model_validate(r.actor) if r.actor else None,
+                created_at=r.created_at,
+            )
+            for r in rows
+        ],
+        total=total,
+        page=page,
+        page_size=page_size,
+        retention_days=retention_days,
+    )
+
+
+@router.put("/audit-logs/retention")
+async def admin_update_audit_retention(
+    body: AuditRetentionUpdateRequest,
+    request: Request,
+    admin: User = Depends(admin_dep),
+    db: AsyncSession = Depends(get_db),
+):
+    row = (await db.execute(select(SiteSetting).where(SiteSetting.key == "audit"))).scalar_one_or_none()
+    val = {"retention_days": int(body.retention_days)}
+    if row:
+        row.value = val
+        row.updated_by = admin.id
+    else:
+        db.add(SiteSetting(key="audit", value=val, updated_by=admin.id))
+
+    pruned = 0
+    if body.retention_days > 0:
+        pruned = await prune_audit_logs_older_than(db, body.retention_days)
+
+    await record_audit(
+        db,
+        actor_id=admin.id,
+        action="update_audit_retention",
+        target_type="audit_logs",
+        detail={"retention_days": body.retention_days, "pruned": pruned},
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+    label = "永久保存" if body.retention_days == 0 else f"自动保留最近 {body.retention_days} 天"
+    msg = f"日志保留策略已更新为：{label}" + (f"（已清理 {pruned} 条过期日志）" if pruned > 0 else "")
+    return {"message": msg, "retention_days": body.retention_days, "pruned": pruned}
+
+
+@router.post("/audit-logs/cleanup")
+async def admin_cleanup_audit_logs(
+    body: AuditCleanupRequest,
+    request: Request,
+    admin: User = Depends(admin_dep),
+    db: AsyncSession = Depends(get_db),
+):
+    deleted = await prune_audit_logs_older_than(db, body.older_than_days)
+    await record_audit(
+        db,
+        actor_id=admin.id,
+        action="cleanup_audit_logs",
+        target_type="audit_logs",
+        detail={"older_than_days": body.older_than_days, "deleted": deleted},
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+    return {"message": f"已清理 {body.older_than_days} 天前的 {deleted} 条历史日志", "deleted": deleted}

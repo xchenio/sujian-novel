@@ -79,10 +79,23 @@
         <NuxtLink to="/" class="shrink-0 text-xs text-ink-400 hover:text-ink-900">前台</NuxtLink>
       </div>
 
-      <div v-if="user" class="border-b border-paper-200 px-5 py-3.5">
-        <div class="truncate text-sm font-medium text-ink-900">{{ user.nickname }}</div>
-        <div class="mt-1 inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium" :class="roleMeta(user.role)?.color">
-          {{ roleMeta(user.role)?.label }}
+      <div v-if="user" class="flex items-center gap-3 border-b border-paper-200 px-5 py-3.5">
+        <NuxtLink to="/studio/profile" class="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-paper-300 bg-paper-200">
+          <SmartImg
+            v-if="user.avatar_url"
+            :src="user.avatar_url"
+            :alt="user.nickname"
+            class="h-full w-full object-cover"
+          />
+          <div v-else class="flex h-full w-full items-center justify-center font-serif text-sm font-semibold text-ink-700">
+            {{ (user.nickname || '笺').slice(0, 1) }}
+          </div>
+        </NuxtLink>
+        <div class="min-w-0">
+          <div class="truncate text-sm font-medium text-ink-900">{{ user.nickname }}</div>
+          <div class="mt-0.5 inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium" :class="roleMeta(user.role)?.color">
+            {{ roleMeta(user.role)?.label }}
+          </div>
         </div>
       </div>
 
@@ -164,6 +177,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Tags,
+  UserCircle2,
   Users,
   X,
 } from 'lucide-vue-next'
@@ -226,6 +240,7 @@ const navGroups = computed(() => {
       { label: `新建${collectionLabel.value}`, to: '/studio/new?type=collection', icon: FolderPlus },
       { label: '审稿反馈', to: '/studio/reviews', icon: MessageSquareText },
       { label: '我的书架', to: '/studio/bookmarks', icon: Bookmark },
+      { label: '个人中心', to: '/studio/profile', icon: UserCircle2 },
     ],
   })
 

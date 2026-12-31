@@ -60,3 +60,4 @@ class ReviewAction(str, Enum):
 class VerificationPurpose(str, Enum):
     REGISTER = "register"
     RESET_PASSWORD = "reset_password"
+    CHANGE_EMAIL = "change_email"

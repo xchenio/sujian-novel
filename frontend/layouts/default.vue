@@ -34,6 +34,12 @@
                 class="flex h-9 items-center gap-1.5 rounded-lg border border-paper-300 bg-white px-2.5 text-xs font-medium text-ink-700 transition hover:border-ink-400"
                 @click="menuOpen = !menuOpen"
               >
+                <SmartImg
+                  v-if="user.avatar_url"
+                  :src="user.avatar_url"
+                  :alt="user.nickname"
+                  class="h-5 w-5 rounded-full object-cover"
+                />
                 <span class="max-w-[72px] truncate">{{ user.nickname }}</span>
                 <ChevronDown class="h-3.5 w-3.5 text-ink-400" />
               </button>
@@ -51,6 +57,9 @@
                   <div class="truncate text-sm font-medium text-ink-900">{{ user.nickname }}</div>
                   <div class="mt-0.5 text-xs text-ink-500">{{ roleMeta(user.role)?.label }}</div>
                 </div>
+                <NuxtLink to="/studio/profile" class="flex items-center gap-2 px-3.5 py-2 text-sm text-ink-700 hover:bg-paper-100" @click="menuOpen = false">
+                  <UserCircle2 class="h-4 w-4 text-ink-400" /> 个人中心
+                </NuxtLink>
                 <NuxtLink to="/studio" class="flex items-center gap-2 px-3.5 py-2 text-sm text-ink-700 hover:bg-paper-100" @click="menuOpen = false">
                   <PenLine class="h-4 w-4 text-ink-400" /> 创作工作台
                 </NuxtLink>
@@ -155,7 +164,7 @@
 </template>
 
 <script setup lang="ts">
-import { Bookmark, CheckCircle2, ChevronDown, LogOut, PenLine, Search, Shield } from 'lucide-vue-next'
+import { Bookmark, CheckCircle2, ChevronDown, LogOut, PenLine, Search, Shield, UserCircle2 } from 'lucide-vue-next'
 
 const { user, isLoggedIn, isEditor, isSuperAdmin, logout, roleMeta } = useAuth()
 const { siteInfo, singleLabel, collectionLabel } = useSiteConfig()

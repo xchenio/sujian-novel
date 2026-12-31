@@ -315,7 +315,10 @@ Base prefix: `/api/v1` (plus backend `GET /health` and Nitro `/robots.txt`, `/si
 | `POST /auth/logout` | Revoke active refresh token and clear cookies |
 | `POST /auth/reset-password` | Reset password with OTP and revoke all existing sessions |
 | `GET /auth/session` | Silent session probe (returns HTTP 200 for both guests and signed-in users) |
-| `GET /auth/me` · `PATCH /auth/me` | Read/update current user's nickname, bio, and avatar |
+| `GET /auth/me` · `PATCH /auth/me` · `POST /auth/me/avatar` | Personal Center: read/update nickname & bio, upload `256×256` WebP avatar (Qiniu + local dual-write) |
+| `POST /auth/change-password` | Change password with current password check, revoking all other devices while keeping current session |
+| `POST /auth/change-email/send-code` · `POST /auth/change-email/confirm` | Verify current password + 6-digit OTP to new email for secure email rebinding |
+| `GET /auth/sessions` · `POST /auth/sessions/revoke-others` | List active device sessions / sign out all other devices in one click |
 
 ### 10.3 Creator Studio (`/studio`, Authenticated)
 - `GET /studio/works` · `POST /studio/works`: List my works / create single or collection draft
@@ -348,7 +351,7 @@ Base prefix: `/api/v1` (plus backend `GET /health` and Nitro `/robots.txt`, `/si
 - `POST /admin/settings/test-review-email` · `POST /admin/uploads/logo` · `POST /admin/quotes/test`: Test review alert email, upload site logo, benchmark quote endpoints
 - `POST /admin/storage/test-qiniu` · `POST /admin/storage/sync-qiniu`: Probe Qiniu upload + CDN readback & batch sync historical local images
 - `GET /admin/comments/pending` · `POST /admin/comments/{id}/moderate`: Inspect pending comments and approve or reject in one click
-- `GET /admin/audit-logs`: Paginated administrative audit logs
+- `GET /admin/audit-logs` · `PUT /admin/audit-logs/retention` · `POST /admin/audit-logs/cleanup`: Server-paginated/searchable audit logs, configurable retention policy (permanent by default), and manual history cleanup
 
 ---
 
