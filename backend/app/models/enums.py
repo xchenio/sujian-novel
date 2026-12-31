@@ -46,6 +46,7 @@ class CategoryScope(str, Enum):
 
 class CommentStatus(str, Enum):
     VISIBLE = "visible"
+    PENDING = "pending"
     HIDDEN = "hidden"
     DELETED = "deleted"
 

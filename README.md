@@ -65,10 +65,10 @@ Zero external cache required out of the box (SQLite WAL for instant local startu
   - Flexible super-admin categories, preset & author-defined tags with tag merging, optional summary for singles (automatically excerpts the opening lines on cards when left blank), and latest-chapter badges on collection cards.
 - **5-Role RBAC & Editorial Workflow**
   - **Guest**: Browse public works, enjoy customizable mobile/desktop reader typography & local progress persistence, and like works without signing in.
-  - **Author**: Granted upon email OTP registration. Can post comments (with 2-level nested replies and `@` mentions), sync cloud bookshelves, save drafts, and submit works for review.
+  - **Author**: Granted upon email OTP registration. Can post comments (with 2-level nested replies, `@` mentions, delete confirmation & work-author moderation), sync cloud bookshelves, save drafts, and submit works for review.
   - **Featured Author**: Granted by super admins. All new submissions and edits publish immediately **without moderation**.
   - **Editor**: Pending review queue with live unread badge, full-resolution cover inspection, side-by-side live vs. pending revision diff preview, approve (with optional email notification to authors) / reject with reason / unpublish, featured curation, and comment moderation.
-  - **Super Admin**: Site Overview dashboard (live KPIs, SEO readiness, cloud storage & security audit, plus server-paginated work management), user role management, categories & tags, branding & ICP filing, display & policy toggles, SMTP & review alerts, Qiniu storage management, and audit logs.
+  - **Super Admin**: Site Overview dashboard (live KPIs, SEO readiness, cloud storage & security audit, plus server-paginated work management), user role management, categories & tags, branding & ICP filing, display & policy toggles, SMTP & review alerts, Qiniu storage management, **Security & Anti-Abuse console**, and audit logs.
 - **Mobile-First Immersive Reader**
   - Tap-to-toggle distraction-free reader bar, 4 paper-inspired reading themes (*Crisp Paper*, *Parchment*, *Mist Green*, *Night Ink*), customizable font size, line height, serif/sans-serif font, paragraph indentation, slide-up table-of-contents & comments drawers, and silent next-chapter preloading.
 - **Creator Studio & Configurable Revision Policies**
@@ -80,7 +80,8 @@ Zero external cache required out of the box (SQLite WAL for instant local startu
 - **Site Chronicle & Multi-Source Daily Quote Pool**
   - Responsive Bento widget on the homepage featuring daily literary quotes, live library metrics, and an animated 3-ring SVG clock (automatically compacted on mobile).
   - Configurable multi-endpoint quote pool (Hitokoto / Jinrishici JSON or plain text) with concurrent speed testing, priority ordering, hourly caching, and preset fallback quotes.
-- **Built-In SEO, Security & WordPress Password Compatibility**
+- **Built-In Anti-Abuse, SEO, Security & WordPress Password Compatibility**
+  - **Anti-Malicious Registration & Comment Defense** (`/admin/security`): built-in zero-dependency SVG arithmetic captcha (stateless HMAC + replay guard, instant in China) with one-click optional **Cloudflare Turnstile** toggle, invisible honeypot, 100+ disposable email blocker, email domain blacklist/whitelist, per-IP daily signup limit, custom blocked keyword list, external URL & duplicate spam blocking, new-account cooldown, IP/CIDR blacklist, and an emergency **comment pre-moderation queue**.
   - Dynamic `/sitemap.xml`, `/robots.txt`, Canonical URLs, Open Graph, Schema.org JSON-LD (`WebSite`, `Article`, `Book`, `Chapter`, `Person`), and `X-Robots-Tag: noindex` for admin/studio/auth routes.
   - Sliding-window rate limiting & brute-force login lockout, CSRF Origin verification, 8 MB body cap, Rust `nh3` HTML XSS sanitization, safe URL & SSRF validation, and 3-layer security headers (FastAPI + Nitro + Caddy).
   - Seamless login compatibility with legacy **WordPress password hashes** (`$P$` / `$H$` phpass, WP 6.8+ `$wp$2y$`, bcrypt), silently upgrading each user to Argon2id on first sign-in.

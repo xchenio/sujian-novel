@@ -373,12 +373,20 @@
                 <p class="text-[11px] text-ink-400">实时数据库探活、存储占用与全链路安全审计</p>
               </div>
             </div>
-            <span
-              class="rounded-full border px-2.5 py-1 font-mono text-xs font-semibold tabular-nums"
-              :class="scoreBadgeClass(overview.security.score)"
-            >
-              安全 {{ overview.security.score }} / 100
-            </span>
+            <div class="flex items-center gap-2">
+              <NuxtLink
+                to="/admin/security"
+                class="rounded-full border border-paper-300 bg-paper-50 px-2.5 py-1 text-[11px] font-medium text-ink-700 transition hover:border-ink-900 hover:bg-white"
+              >
+                防刷策略 →
+              </NuxtLink>
+              <span
+                class="rounded-full border px-2.5 py-1 font-mono text-xs font-semibold tabular-nums"
+                :class="scoreBadgeClass(overview.security.score)"
+              >
+                安全 {{ overview.security.score }} / 100
+              </span>
+            </div>
           </div>
 
           <!-- Runtime Health Micro-Grid -->

@@ -93,10 +93,25 @@ const DEFAULT_STORAGE: SiteStorageConfig = {
   qiniu_style_suffix: '',
 }
 
+export interface SiteSecurityConfig {
+  captcha_provider: 'none' | 'math' | 'turnstile'
+  captcha_on_register: boolean
+  captcha_on_comment: boolean
+  turnstile_site_key: string
+}
+
+const DEFAULT_SECURITY: SiteSecurityConfig = {
+  captcha_provider: 'math',
+  captcha_on_register: true,
+  captcha_on_comment: false,
+  turnstile_site_key: '',
+}
+
 export function useSiteConfig() {
   const siteInfo = useState<SiteInfoConfig>('site_info_config', () => ({ ...DEFAULT_SITE_INFO }))
   const features = useState<SiteFeaturesConfig>('site_features_config', () => ({ ...DEFAULT_FEATURES }))
   const storage = useState<SiteStorageConfig>('site_storage_config', () => ({ ...DEFAULT_STORAGE }))
+  const security = useState<SiteSecurityConfig>('site_security_config', () => ({ ...DEFAULT_SECURITY }))
   const loaded = useState<boolean>('site_info_loaded', () => false)
   const { request } = useApi()
 
@@ -107,6 +122,7 @@ export function useSiteConfig() {
         site_info: Partial<SiteInfoConfig>
         features?: Partial<SiteFeaturesConfig>
         storage?: Partial<SiteStorageConfig>
+        security?: Partial<SiteSecurityConfig>
       }>('/public/site', {}, false)
       if (res?.site_info) {
         siteInfo.value = { ...DEFAULT_SITE_INFO, ...res.site_info }
@@ -116,6 +132,9 @@ export function useSiteConfig() {
       }
       if (res?.storage) {
         storage.value = { ...DEFAULT_STORAGE, ...res.storage }
+      }
+      if (res?.security) {
+        security.value = { ...DEFAULT_SECURITY, ...res.security }
       }
     } catch {
       // Keep defaults on error
@@ -137,6 +156,7 @@ export function useSiteConfig() {
     siteInfo,
     features,
     storage,
+    security,
     singleLabel,
     collectionLabel,
     singleDescription,

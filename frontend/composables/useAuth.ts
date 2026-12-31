@@ -83,6 +83,7 @@ export function useAuth() {
     code: string
     password: string
     nickname: string
+    website?: string
   }) {
     const res = await request<{ user: UserMe }>('/auth/register', {
       method: 'POST',

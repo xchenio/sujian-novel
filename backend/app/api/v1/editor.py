@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from html import escape as html_escape
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.cache_hook import revalidate_nuxt_paths
@@ -458,14 +458,25 @@ async def editor_delete_comment(
     if not comment:
         raise HTTPException(status_code=404, detail="评论不存在")
     comment.status = CommentStatus.DELETED.value
+    deleted_replies = 0
+    if comment.parent_id is None:
+        res = await db.execute(
+            update(Comment)
+            .where(
+                Comment.parent_id == comment.id,
+                Comment.status == CommentStatus.VISIBLE.value,
+            )
+            .values(status=CommentStatus.DELETED.value)
+        )
+        deleted_replies = int(res.rowcount or 0)
     await record_audit(
         db,
         actor_id=editor.id,
         action="delete_comment",
         target_type="comment",
         target_id=comment.id,
-        detail={"work_id": comment.work_id},
+        detail={"work_id": comment.work_id, "deleted_replies": deleted_replies},
         ip_address=request.client.host if request.client else None,
     )
     await db.commit()
-    return {"message": "评论已删除"}
+    return {"message": "评论已删除", "deleted_replies": deleted_replies}

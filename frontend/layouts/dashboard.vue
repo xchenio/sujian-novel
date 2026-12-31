@@ -161,6 +161,7 @@ import {
   Menu,
   MessageSquareText,
   Settings,
+  ShieldCheck,
   SlidersHorizontal,
   Tags,
   Users,
@@ -252,6 +253,7 @@ const navGroups = computed(() => {
         { label: '展示与功能', to: '/admin/appearance', icon: SlidersHorizontal },
         { label: '邮件与通知', to: '/admin/notifications', icon: BellRing },
         { label: '存储与图床', to: '/admin/storage', icon: Cloud },
+        { label: '安全与防刷', to: '/admin/security', icon: ShieldCheck },
         { label: '审计日志', to: '/admin/logs', icon: History },
       ],
     })

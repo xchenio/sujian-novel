@@ -32,6 +32,14 @@ from app.schemas.auth import (
     SendCodeResponse,
     UserMe,
 )
+from app.services.anti_abuse import (
+    check_honeypot,
+    check_ip_blocked,
+    check_registration_email_policy,
+    enforce_ip_daily_registration_limit,
+    get_security_config,
+    verify_human_challenge,
+)
 from app.services.email import send_verification_email
 from app.services.work_helpers import get_feature_flags
 
@@ -75,11 +83,17 @@ async def send_email_code(
     email = body.email.lower().strip()
     ip = _client_ip(request)
     now = datetime.now(timezone.utc)
+    sec_cfg = await get_security_config(db)
+
+    check_honeypot(body.website)
+    check_ip_blocked(sec_cfg, ip)
 
     if body.purpose == VerificationPurpose.REGISTER:
         flags = await get_feature_flags(db)
         if not flags.get("allow_registration", True):
             raise HTTPException(status_code=403, detail="站点当前已暂停新用户注册")
+        check_registration_email_policy(sec_cfg, email)
+        enforce_ip_daily_registration_limit(sec_cfg, ip, consume=False)
         exists = (await db.execute(select(User.id).where(User.email == email))).scalar_one_or_none()
         if exists:
             raise HTTPException(status_code=409, detail="该邮箱已被注册，请直接登录")
@@ -87,6 +101,15 @@ async def send_email_code(
         exists = (await db.execute(select(User.id).where(User.email == email))).scalar_one_or_none()
         if not exists:
             raise HTTPException(status_code=404, detail="未找到该邮箱对应的账号")
+
+    # Verify human challenge (SVG math captcha or Cloudflare Turnstile) before sending email
+    await verify_human_challenge(
+        sec_cfg,
+        scene="register",
+        captcha_token=body.captcha_token,
+        captcha_answer=body.captcha_answer,
+        ip=ip,
+    )
 
     # Rate limit: 1 per 60s per email, max 10 per hour per IP
     one_min_ago = now - timedelta(seconds=60)
@@ -184,14 +207,19 @@ async def register(
         raise HTTPException(status_code=403, detail="站点当前已暂停新用户注册")
 
     ip = _client_ip(request)
+    sec_cfg = await get_security_config(db)
+    check_honeypot(body.website)
+    check_ip_blocked(sec_cfg, ip)
     enforce_rate_limit(f"register_ip:{ip}", limit=8, window_seconds=3600, detail="注册过于频繁，请稍后再试")
 
     email = body.email.lower().strip()
+    check_registration_email_policy(sec_cfg, email)
     exists = (await db.execute(select(User.id).where(User.email == email))).scalar_one_or_none()
     if exists:
         raise HTTPException(status_code=409, detail="该邮箱已注册")
 
     await _verify_and_consume_code(db, email, VerificationPurpose.REGISTER, body.code, ip=ip)
+    enforce_ip_daily_registration_limit(sec_cfg, ip, consume=True)
 
     nickname = sanitize_plain_text(body.nickname)[:40]
     if not nickname:

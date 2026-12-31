@@ -32,6 +32,7 @@ from app.schemas.work import (
     TagOut,
     WorkDetailPublicOut,
 )
+from app.services.anti_abuse import generate_math_captcha, get_public_security_config
 from app.services.quote_client import get_cached_quote, probe_quote_source, set_cached_quote
 from app.services.storage import get_public_storage_config
 from app.services.work_helpers import build_work_cards, get_feature_flags, get_site_info
@@ -45,7 +46,15 @@ async def get_public_site_config(db: AsyncSession = Depends(get_db)):
         "site_info": await get_site_info(db),
         "features": await get_feature_flags(db),
         "storage": await get_public_storage_config(db),
+        "security": await get_public_security_config(db),
     }
+
+
+@router.get("/captcha")
+async def get_math_captcha(request: Request):
+    ip = get_client_ip(request)
+    enforce_rate_limit(f"captcha_gen:{ip}", limit=40, window_seconds=60, detail="获取图形验证码过于频繁，请稍后再试")
+    return generate_math_captcha()
 
 
 @router.get("/sitemap-data")

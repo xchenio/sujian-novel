@@ -7,6 +7,19 @@
       </div>
 
       <form class="space-y-4" @submit.prevent="onSubmit">
+        <!-- Invisible anti-bot honeypot field -->
+        <input
+          v-model="honeypotWebsite"
+          type="text"
+          name="website"
+          tabindex="-1"
+          autocomplete="off"
+          aria-hidden="true"
+          class="pointer-events-none fixed -left-[9999px] h-0 w-0 opacity-0"
+        />
+
+        <HumanVerify ref="verifyRef" scene="register" />
+
         <div>
           <label class="mb-1.5 block text-xs font-medium text-ink-700">邮箱地址</label>
           <div class="flex gap-2">
@@ -97,6 +110,13 @@ const email = ref('')
 const code = ref('')
 const nickname = ref('')
 const password = ref('')
+const honeypotWebsite = ref('')
+const verifyRef = ref<{
+  isActive: boolean
+  isReady: boolean
+  getPayload: () => { captcha_token?: string; captcha_answer?: string }
+  reset: () => void
+} | null>(null)
 const sendingCode = ref(false)
 const loading = ref(false)
 const countdown = ref(0)
@@ -105,17 +125,28 @@ let timer: ReturnType<typeof setInterval> | null = null
 
 async function sendCode() {
   if (!email.value.trim()) return
+  if (verifyRef.value?.isActive && !verifyRef.value?.isReady) {
+    toast.error('请先完成人机安全验证')
+    return
+  }
   sendingCode.value = true
   try {
+    const captchaPayload = verifyRef.value?.getPayload() || {}
     const res = await request<{ message: string; dev_code?: string }>('/auth/send-code', {
       method: 'POST',
-      body: { email: email.value.trim(), purpose: 'register' },
+      body: {
+        email: email.value.trim(),
+        purpose: 'register',
+        website: honeypotWebsite.value,
+        ...captchaPayload,
+      },
     })
     toast.success(res.message)
     if (res.dev_code) {
       devCodeHint.value = res.dev_code
       code.value = res.dev_code
     }
+    verifyRef.value?.reset()
     countdown.value = 60
     timer = setInterval(() => {
       countdown.value -= 1
@@ -126,6 +157,7 @@ async function sendCode() {
     }, 1000)
   } catch (err) {
     toast.error(extractErrorMessage(err, '验证码发送失败'))
+    verifyRef.value?.reset()
   } finally {
     sendingCode.value = false
   }
@@ -139,6 +171,7 @@ async function onSubmit() {
       code: code.value.trim(),
       nickname: nickname.value.trim(),
       password: password.value,
+      website: honeypotWebsite.value,
     })
     toast.success('注册成功，你现在已是作者身份')
     router.push('/studio')

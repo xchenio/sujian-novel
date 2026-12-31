@@ -11,6 +11,9 @@ class CommentCreateRequest(BaseModel):
     chapter_id: int | None = None
     parent_id: int | None = None
     content: str = Field(..., min_length=1, max_length=1500)
+    captcha_token: str | None = Field(default=None, max_length=2048)
+    captcha_answer: str | None = Field(default=None, max_length=32)
+    website: str | None = Field(default=None, max_length=200)
 
 
 class CommentOut(BaseModel):
@@ -19,6 +22,7 @@ class CommentOut(BaseModel):
     chapter_id: int | None = None
     parent_id: int | None = None
     content: str
+    status: str = "visible"
     created_at: datetime
     user: UserBrief
     reply_to_user: UserBrief | None = None
@@ -175,6 +179,11 @@ class SiteSettingsUpdateRequest(BaseModel):
     smtp: dict | None = None
     review_notifications: dict | None = None
     storage: dict | None = None
+    security: dict | None = None
+
+
+class CommentModerateRequest(BaseModel):
+    action: str = Field(..., pattern="^(approve|reject)$")
 
 
 class AuditLogOut(BaseModel):

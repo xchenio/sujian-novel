@@ -148,7 +148,7 @@
         @click.stop
       >
         <h2 class="mb-4 text-base font-semibold">读者评论</h2>
-        <CommentSection :work-id="workId" :chapter-id="chapterId" />
+        <CommentSection :work-id="workId" :chapter-id="chapterId" :work-author-id="author.id" />
       </section>
     </article>
 
@@ -364,7 +364,7 @@
           </button>
         </div>
         <div class="flex-1 overflow-y-auto p-5">
-          <CommentSection :work-id="workId" :chapter-id="chapterId" />
+          <CommentSection :work-id="workId" :chapter-id="chapterId" :work-author-id="author.id" />
         </div>
       </div>
     </div>

@@ -118,7 +118,7 @@
     <!-- Collection Comments -->
     <section class="rounded-2xl border border-paper-300/80 bg-white p-5 sm:p-6">
       <h2 class="mb-4 font-serif text-lg font-semibold text-ink-900">作品集书评</h2>
-      <CommentSection :work-id="work.id" />
+      <CommentSection :work-id="work.id" :work-author-id="work.author.id" />
     </section>
   </div>
 

@@ -17,6 +17,7 @@ from app.models import (
     WorkTag,
 )
 from app.models.enums import CategoryScope, SerialStatus, UserRole, WorkStatus, WorkType
+from app.services.anti_abuse import DEFAULT_SECURITY_CONFIG
 
 
 async def seed_initial_data(db: AsyncSession) -> None:
@@ -103,6 +104,7 @@ async def seed_initial_data(db: AsyncSession) -> None:
             "selected_user_ids": [],
             "notify_author_on_approve": True,
         },
+        "security": dict(DEFAULT_SECURITY_CONFIG),
     }
     for key, val in default_settings.items():
         exists = (await db.execute(select(SiteSetting).where(SiteSetting.key == key))).scalar_one_or_none()

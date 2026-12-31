@@ -99,6 +99,7 @@ sujian-novel/
 │       │   ├── seed.py         # Idempotent first-run seed data initializer
 │       │   ├── work_helpers.py # Batch card assembly (no N+1), site settings loader, collection stats
 │       │   ├── storage.py      # Qiniu Kodo signed upload, local dual-write, YYYY/MM/DD naming, probe & sync
+│       │   ├── anti_abuse.py   # Anti-spam registration/comment engine, SVG math captcha, Turnstile, IP & email rules
 │       │   ├── quote_client.py # Multi-source Hitokoto/poetry async speed tester, SSRF guard, hourly cache
 │       │   ├── email.py        # Async SMTP mailer (OTP, pending review alerts, approval notices)
 │       │   └── audit.py        # Admin/editor audit log writer
@@ -171,6 +172,7 @@ All admin settings updates via `PUT /api/v1/admin/settings` merge **incrementall
 3. `smtp`: SMTP host, port, SSL/TLS, username, password (redacted as `password_set: true` on read).
 4. `review_notifications`: Pending-review email alert toggle, recipient scopes (manual super-admin email / all editors / selected editors & super admins), and approval notification email toggle for authors.
 5. `storage`: Qiniu Cloud Kodo toggle, AK, SK (redacted as `qiniu_secret_key_set: true` on read), Bucket, Region, custom upload endpoint, CDN domain, key prefix, and image style suffix.
+6. `security`: Human verification mode (`none / math / turnstile`), trigger scenes, Cloudflare Turnstile keys (redacted as `turnstile_secret_key_set: true`), disposable email blocker, email domain blacklist/whitelist, per-IP daily signup cap, comment blocked keywords, external URL & duplicate blocking, new-account cooldown, comment rate limit, emergency pre-moderation toggle, and IP/CIDR blocklist.
 
 ---
 
@@ -272,6 +274,7 @@ To migrate users from existing WordPress sites without forcing password resets, 
 
 | Layer | Implementation | Controls |
 | :--- | :--- | :--- |
+| **Anti-Abuse & Anti-Spam** | [anti_abuse.py](../backend/app/services/anti_abuse.py), [HumanVerify.vue](../frontend/components/HumanVerify.vue), [security.vue](../frontend/pages/admin/security.vue) | Stateless HMAC SVG math captcha (single-use anti-replay) + optional Cloudflare Turnstile, hidden honeypot, 100+ disposable email blocker, domain allow/blocklist, daily per-IP signup cap, keyword/URL/duplicate/cooldown comment filters, IP/CIDR blocklist, and emergency comment pre-moderation queue |
 | **Rate Limiting & Brute-Force Guard** | [rate_limit.py](../backend/app/core/rate_limit.py), [auth.py](../backend/app/api/v1/auth.py), [community.py](../backend/app/api/v1/community.py), [public.py](../backend/app/api/v1/public.py) | Login (15/5m per IP + 6-failure account lockout for 10m + constant-time anti-enumeration check), OTP verify (8/10m), register (8/h), password reset (10/10m), comments (6/m per user), likes (30/m per IP), views (80/m per IP), uploads (25/5m per user); `X-Forwarded-For` trusted only from loopback/private proxy IPs |
 | **CSRF Defense** | [main.py](../backend/app/main.py) | `SameSite=Lax` cookies + strict `Origin`/`Referer` check on all state-changing methods (`POST`, `PUT`, `PATCH`, `DELETE`) |
 | **XSS & URL Injection** | [sanitizer.py](../backend/app/core/sanitizer.py) | Rust `nh3` strict tag/attribute allowlist on rich text with `noopener noreferrer nofollow` on external links; `sanitize_safe_url` blocks `javascript:` and `data:` schemes |
@@ -299,6 +302,7 @@ Base prefix: `/api/v1` (plus backend `GET /health` and Nitro `/robots.txt`, `/si
 | `GET /public/authors/{author_id}` | Author public profile & published works |
 | `GET /public/comments` | Visible comments & 2-level reply threads for a work/chapter |
 | `GET /public/quote` | Daily chronicle quote (hourly cached; supports `force=true`) |
+| `GET /public/captcha` | Generate single-use HMAC-signed SVG arithmetic captcha (IP rate-limited) |
 | `GET /public/sitemap-data` | Lightweight public URL dataset for dynamic `sitemap.xml` |
 
 ### 10.2 Authentication & Profile (`/auth`)
@@ -326,7 +330,7 @@ Base prefix: `/api/v1` (plus backend `GET /health` and Nitro `/robots.txt`, `/si
 - `GET /studio/reviews`: View author's editorial review history
 
 ### 10.4 Community & Bookshelf (Authenticated)
-- `POST /comments` · `DELETE /comments/{id}`: Post top-level comment or nested reply; delete own comment (or any comment as editor)
+- `POST /comments` · `DELETE /comments/{id}`: Post top-level comment or nested reply (protected by anti-spam rules & optional pre-moderation); commenter, work author, or editor/admin may delete, and deleting a top-level comment cascades soft-delete to all child replies
 - `GET /bookmarks` · `PUT /bookmarks/{work_id}` · `DELETE /bookmarks/{work_id}`: Cloud bookshelf & reading progress sync
 
 ### 10.5 Editorial Review (`/editor`, `editor` or `super_admin`)
@@ -343,6 +347,7 @@ Base prefix: `/api/v1` (plus backend `GET /health` and Nitro `/robots.txt`, `/si
 - `GET /admin/settings` · `PUT /admin/settings`: Read and incrementally update partitioned site settings
 - `POST /admin/settings/test-review-email` · `POST /admin/uploads/logo` · `POST /admin/quotes/test`: Test review alert email, upload site logo, benchmark quote endpoints
 - `POST /admin/storage/test-qiniu` · `POST /admin/storage/sync-qiniu`: Probe Qiniu upload + CDN readback & batch sync historical local images
+- `GET /admin/comments/pending` · `POST /admin/comments/{id}/moderate`: Inspect pending comments and approve or reject in one click
 - `GET /admin/audit-logs`: Paginated administrative audit logs
 
 ---

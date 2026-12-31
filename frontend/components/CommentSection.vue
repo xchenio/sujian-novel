@@ -2,6 +2,15 @@
   <div class="space-y-5">
     <!-- Top-Level Comment Composer -->
     <div v-if="isLoggedIn" class="rounded-xl border border-current/15 bg-black/[0.02] p-3.5">
+      <input
+        v-model="honeypotWebsite"
+        type="text"
+        name="website"
+        tabindex="-1"
+        autocomplete="off"
+        aria-hidden="true"
+        class="pointer-events-none fixed -left-[9999px] h-0 w-0 opacity-0"
+      />
       <textarea
         v-model="draftText"
         rows="3"
@@ -9,6 +18,9 @@
         placeholder="写下你的读后感..."
         class="w-full resize-none bg-transparent text-sm leading-relaxed placeholder:opacity-50 focus:outline-none"
       />
+      <div v-if="needsCommentCaptcha" class="mt-2.5 border-t border-current/10 pt-2.5">
+        <HumanVerify ref="topVerifyRef" scene="comment" compact />
+      </div>
       <div class="mt-2 flex items-center justify-between">
         <span class="text-xs opacity-50">{{ draftText.length }} / 1500</span>
         <button
@@ -61,7 +73,7 @@
             <button
               v-if="canDelete(item)"
               class="text-rose-500 hover:opacity-100"
-              @click="removeComment(item.id)"
+              @click="requestDelete(item, false)"
             >
               删除
             </button>
@@ -93,7 +105,7 @@
                 <button
                   v-if="canDelete(rep)"
                   class="text-rose-500 hover:opacity-100"
-                  @click="removeComment(rep.id)"
+                  @click="requestDelete(rep, true)"
                 >
                   删除
                 </button>
@@ -122,6 +134,9 @@
             :placeholder="`回复 @${replyTo.user.nickname}...`"
             class="w-full resize-none bg-transparent text-sm leading-relaxed placeholder:opacity-50 focus:outline-none"
           />
+          <div v-if="needsCommentCaptcha" class="mt-2 border-t border-current/10 pt-2">
+            <HumanVerify ref="replyVerifyRef" scene="comment" compact />
+          </div>
           <div class="mt-2 flex items-center justify-between">
             <span class="text-[11px] opacity-50">{{ replyText.length }} / 1500</span>
             <button
@@ -136,6 +151,59 @@
         </div>
       </div>
     </div>
+
+    <!-- Delete Confirmation Modal (Teleported so it works cleanly inside reader drawers too) -->
+    <Teleport to="body">
+      <div
+        v-if="pendingDelete"
+        class="fixed inset-0 z-[90] flex items-center justify-center bg-black/45 px-4 backdrop-blur-[2px]"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="delete-comment-title"
+        @click.self="cancelDelete"
+      >
+        <div class="w-full max-w-sm rounded-2xl border border-paper-200 bg-white p-5 text-ink-900 shadow-2xl">
+          <h3 id="delete-comment-title" class="text-base font-semibold text-ink-900">
+            确认删除这条{{ pendingDelete.isReply ? '回复' : '评论' }}？
+          </h3>
+          <p class="mt-1.5 text-xs leading-relaxed text-ink-500">
+            删除后前台将不再展示该内容，操作不可撤销。
+            <span v-if="!pendingDelete.isReply && pendingDelete.replyCount > 0" class="font-medium text-rose-600">
+              注意：该主评论下有 {{ pendingDelete.replyCount }} 条回复，删除后将连带删除所有子回复。
+            </span>
+          </p>
+
+          <div class="mt-3 rounded-xl border border-paper-200 bg-paper-50 px-3 py-2.5 text-xs text-ink-700">
+            <div class="mb-1 flex items-center justify-between text-[11px] text-ink-400">
+              <span class="font-medium text-ink-600">{{ pendingDelete.authorName }}</span>
+              <span>{{ pendingDelete.isReply ? '回复' : '评论' }}</span>
+            </div>
+            <p class="line-clamp-3 whitespace-pre-wrap break-words leading-relaxed">
+              {{ pendingDelete.excerpt }}
+            </p>
+          </div>
+
+          <div class="mt-5 flex items-center justify-end gap-2.5">
+            <button
+              type="button"
+              :disabled="deleting"
+              class="rounded-xl border border-paper-300 bg-white px-4 py-2 text-xs font-medium text-ink-700 transition hover:bg-paper-100 disabled:opacity-50"
+              @click="cancelDelete"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              :disabled="deleting"
+              class="rounded-xl bg-rose-600 px-4 py-2 text-xs font-medium text-white transition hover:bg-rose-700 disabled:opacity-50"
+              @click="confirmDelete"
+            >
+              {{ deleting ? '删除中...' : '确认删除' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -145,10 +213,12 @@ import type { CommentItem } from '~/types'
 const props = defineProps<{
   workId: number
   chapterId?: number | null
+  workAuthorId?: number | null
 }>()
 
 const route = useRoute()
-const { user, isLoggedIn, isEditor } = useAuth()
+const { user, isLoggedIn, isEditor, isExemptFromReview } = useAuth()
+const { security } = useSiteConfig()
 const { request, extractErrorMessage } = useApi()
 const toast = useToast()
 
@@ -157,10 +227,33 @@ const loading = ref(false)
 const submitting = ref(false)
 const submittingReply = ref(false)
 const draftText = ref('')
+const honeypotWebsite = ref('')
 const replyTo = ref<CommentItem | null>(null)
 const activeThreadId = ref<number | null>(null)
 const replyText = ref('')
 const replyInputRef = ref<HTMLTextAreaElement[] | HTMLTextAreaElement | null>(null)
+type VerifyHandle = {
+  isActive: boolean
+  isReady: boolean
+  getPayload: () => { captcha_token?: string; captcha_answer?: string }
+  reset: () => void
+}
+const topVerifyRef = ref<VerifyHandle | null>(null)
+const replyVerifyRef = ref<VerifyHandle[] | VerifyHandle | null>(null)
+const needsCommentCaptcha = computed(
+  () =>
+    Boolean(security.value.captcha_on_comment) &&
+    security.value.captcha_provider !== 'none' &&
+    !isExemptFromReview.value,
+)
+const deleting = ref(false)
+const pendingDelete = ref<{
+  id: number
+  isReply: boolean
+  authorName: string
+  excerpt: string
+  replyCount: number
+} | null>(null)
 
 async function loadComments() {
   loading.value = true
@@ -186,7 +279,10 @@ watch(
 
 function canDelete(item: CommentItem) {
   if (!user.value) return false
-  return item.user.id === user.value.id || isEditor.value
+  if (isEditor.value) return true
+  if (item.user.id === user.value.id) return true
+  if (props.workAuthorId && props.workAuthorId === user.value.id) return true
+  return false
 }
 
 function startReply(target: CommentItem, threadRootId: number) {
@@ -206,22 +302,35 @@ function cancelReply() {
 
 async function submitTopComment() {
   if (!draftText.value.trim()) return
+  if (needsCommentCaptcha.value && topVerifyRef.value?.isActive && !topVerifyRef.value?.isReady) {
+    toast.error('请先完成人机安全验证')
+    return
+  }
   submitting.value = true
   try {
-    await request('/comments', {
+    const captchaPayload = needsCommentCaptcha.value ? topVerifyRef.value?.getPayload() || {} : {}
+    const res = await request<CommentItem & { status?: string }>('/comments', {
       method: 'POST',
       body: {
         work_id: props.workId,
         chapter_id: props.chapterId || null,
         parent_id: null,
         content: draftText.value.trim(),
+        website: honeypotWebsite.value,
+        ...captchaPayload,
       },
     })
     draftText.value = ''
-    toast.success('评论已发表')
-    await loadComments()
+    topVerifyRef.value?.reset()
+    if (res?.status === 'pending') {
+      toast.info('评论已提交，审核通过后将公开展示')
+    } else {
+      toast.success('评论已发表')
+      await loadComments()
+    }
   } catch (err) {
     toast.error(extractErrorMessage(err, '评论发表失败'))
+    topVerifyRef.value?.reset()
   } finally {
     submitting.value = false
   }
@@ -229,34 +338,86 @@ async function submitTopComment() {
 
 async function submitReply() {
   if (!replyTo.value || !replyText.value.trim()) return
+  const replyVerify = Array.isArray(replyVerifyRef.value) ? replyVerifyRef.value[0] : replyVerifyRef.value
+  if (needsCommentCaptcha.value && replyVerify?.isActive && !replyVerify?.isReady) {
+    toast.error('请先完成人机安全验证')
+    return
+  }
   submittingReply.value = true
   try {
-    await request('/comments', {
+    const captchaPayload = needsCommentCaptcha.value ? replyVerify?.getPayload() || {} : {}
+    const res = await request<CommentItem & { status?: string }>('/comments', {
       method: 'POST',
       body: {
         work_id: props.workId,
         chapter_id: props.chapterId || null,
         parent_id: replyTo.value.id,
         content: replyText.value.trim(),
+        website: honeypotWebsite.value,
+        ...captchaPayload,
       },
     })
     cancelReply()
-    toast.success('回复已发表')
-    await loadComments()
+    replyVerify?.reset()
+    if (res?.status === 'pending') {
+      toast.info('回复已提交，审核通过后将公开展示')
+    } else {
+      toast.success('回复已发表')
+      await loadComments()
+    }
   } catch (err) {
     toast.error(extractErrorMessage(err, '回复发表失败'))
+    replyVerify?.reset()
   } finally {
     submittingReply.value = false
   }
 }
 
-async function removeComment(id: number) {
+function requestDelete(item: CommentItem, isReply: boolean) {
+  pendingDelete.value = {
+    id: item.id,
+    isReply,
+    authorName: item.user.nickname,
+    excerpt: item.content.length > 120 ? `${item.content.slice(0, 120)}...` : item.content,
+    replyCount: isReply ? 0 : item.replies?.length || 0,
+  }
+}
+
+function cancelDelete() {
+  if (deleting.value) return
+  pendingDelete.value = null
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && pendingDelete.value) {
+    cancelDelete()
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+})
+
+async function confirmDelete() {
+  if (!pendingDelete.value || deleting.value) return
+  const targetId = pendingDelete.value.id
+  deleting.value = true
   try {
-    await request(`/comments/${id}`, { method: 'DELETE' })
+    await request(`/comments/${targetId}`, { method: 'DELETE' })
+    if (replyTo.value?.id === targetId || activeThreadId.value === targetId) {
+      cancelReply()
+    }
+    pendingDelete.value = null
     toast.success('评论已删除')
     await loadComments()
   } catch (err) {
     toast.error(extractErrorMessage(err, '删除失败'))
+  } finally {
+    deleting.value = false
   }
 }
 </script>

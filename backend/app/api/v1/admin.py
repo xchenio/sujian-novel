@@ -37,12 +37,19 @@ from app.schemas.community import (
     AuditLogOut,
     CategoryCreateRequest,
     CategoryUpdateRequest,
+    CommentModerateRequest,
     SiteSettingsUpdateRequest,
     TagCreateRequest,
     TagMergeRequest,
     TagUpdateRequest,
 )
 from app.schemas.work import CategoryOut, PaginatedWorksOut, TagOut, WorkCardOut
+from app.services.anti_abuse import (
+    BUILTIN_DISPOSABLE_DOMAINS,
+    COMMON_EMAIL_WHITELIST,
+    get_security_config,
+    sanitize_security_config,
+)
 from app.services.audit import record_audit
 from app.services.email import get_review_notification_config, send_review_alert_emails
 from app.services.quote_client import clear_quote_cache, probe_many_sources
@@ -235,6 +242,9 @@ async def get_admin_overview(
     comments_total = int(
         (await db.execute(select(func.count(Comment.id)).where(Comment.status == CommentStatus.VISIBLE.value))).scalar_one()
     )
+    pending_comments_total = int(
+        (await db.execute(select(func.count(Comment.id)).where(Comment.status == CommentStatus.PENDING.value))).scalar_one()
+    )
     views_total = int((await db.execute(select(func.coalesce(func.sum(Work.view_count), 0)))).scalar_one())
     likes_total = int((await db.execute(select(func.coalesce(func.sum(Work.like_count), 0)))).scalar_one())
 
@@ -264,6 +274,7 @@ async def get_admin_overview(
     site_info = await get_site_info(db)
     features = await get_feature_flags(db)
     storage_cfg = await get_storage_config(db)
+    security_cfg = await get_security_config(db)
     qiniu_active = is_qiniu_upload_ready(storage_cfg)
     smtp_row = (await db.execute(select(SiteSetting).where(SiteSetting.key == "smtp"))).scalar_one_or_none()
     smtp_cfg = dict(smtp_row.value or {}) if smtp_row and isinstance(smtp_row.value, dict) else {}
@@ -325,7 +336,21 @@ async def get_admin_overview(
         and "dev-local" not in settings.JWT_SECRET_KEY.lower()
         and "change" not in settings.JWT_SECRET_KEY.lower()
     )
+    sec_provider = security_cfg.get("captcha_provider", "math")
+    anti_abuse_active = sec_provider != "none" or bool(security_cfg.get("block_disposable_email", True))
+    provider_labels = {"none": "未开人机验证", "math": "内置算术图形验证码", "turnstile": "Cloudflare Turnstile"}
     security_checks = [
+        {
+            "key": "anti_abuse",
+            "label": "防恶意注册与防垃圾评论风控",
+            "status": "ok" if anti_abuse_active else "warn",
+            "detail": (
+                f"当前验证方式：{provider_labels.get(sec_provider, sec_provider)}；"
+                f"临时邮箱拦截{'已开启' if security_cfg.get('block_disposable_email') else '已关闭'}、"
+                f"评论外链拦截{'已开启' if security_cfg.get('comment_block_links') else '已关闭'}、"
+                f"违禁词库 {len(security_cfg.get('blocked_keywords') or [])} 条"
+            ),
+        },
         {
             "key": "xss_url",
             "label": "XSS HTML 净化与安全 URL 校验",
@@ -387,6 +412,7 @@ async def get_admin_overview(
             "drafts_total": drafts_total,
             "total_words": total_words,
             "pending_reviews": pending_works + pending_revs + pending_chapters + pending_ch_revs,
+            "pending_comments": pending_comments_total,
             "comments_total": comments_total,
             "views_total": views_total,
             "likes_total": likes_total,
@@ -429,6 +455,8 @@ async def get_admin_overview(
             "hitokoto_enabled_count": hitokoto_enabled_count,
             "allow_registration": bool(features.get("allow_registration", True)),
             "allow_comments": bool(features.get("allow_comments", True)),
+            "captcha_provider": sec_provider,
+            "pending_comments": pending_comments_total,
         },
         "security": {
             "score": security_score,
@@ -881,6 +909,15 @@ async def admin_get_settings(_admin: User = Depends(admin_dep), db: AsyncSession
     storage_out["qiniu_secret_key_set"] = bool(storage_cfg.get("qiniu_secret_key"))
     storage_out["qiniu_secret_key"] = ""
     data["storage"] = storage_out
+
+    sec_cfg = await get_security_config(db)
+    sec_out = dict(sec_cfg)
+    sec_out["turnstile_secret_key_set"] = bool(sec_cfg.get("turnstile_secret_key"))
+    sec_out["turnstile_secret_key"] = ""
+    sec_out["builtin_disposable_count"] = len(BUILTIN_DISPOSABLE_DOMAINS)
+    sec_out["common_email_whitelist"] = list(COMMON_EMAIL_WHITELIST)
+    data["security"] = sec_out
+
     if "smtp" in data and data["smtp"].get("password"):
         data["smtp"]["password_set"] = True
         data["smtp"]["password"] = ""
@@ -901,6 +938,7 @@ async def admin_update_settings(
         "smtp": body.smtp,
         "review_notifications": body.review_notifications,
         "storage": body.storage,
+        "security": body.security,
     }
     for key, val in updates.items():
         if val is None or not isinstance(val, dict):
@@ -916,6 +954,15 @@ async def admin_update_settings(
                 merged[k] = v
             if new_pw:
                 merged["password"] = new_pw
+        elif key == "security":
+            merged = sanitize_security_config(val, existing=merged)
+            if merged["captcha_provider"] == "turnstile" and (
+                not merged["turnstile_site_key"] or not merged["turnstile_secret_key"]
+            ):
+                raise HTTPException(
+                    status_code=400,
+                    detail="启用 Cloudflare Turnstile 前，请填写完整的 Site Key 与 Secret Key",
+                )
         elif key == "storage":
             new_sk = str(val.get("qiniu_secret_key") or "").strip()
             for k, v in val.items():
@@ -1087,6 +1134,65 @@ async def admin_test_quote_sources(
         raise HTTPException(status_code=400, detail="请至少提供一个待测试的接口")
     results = await probe_many_sources([s for s in raw_sources if isinstance(s, dict)])
     return {"results": results}
+
+
+@router.get("/comments/pending")
+async def admin_list_pending_comments(
+    _admin: User = Depends(admin_dep),
+    db: AsyncSession = Depends(get_db),
+):
+    rows = (
+        await db.execute(
+            select(Comment, Work.title, Work.work_type)
+            .join(Work, Work.id == Comment.work_id)
+            .where(Comment.status == CommentStatus.PENDING.value)
+            .order_by(desc(Comment.created_at))
+            .limit(100)
+        )
+    ).all()
+    return [
+        {
+            "id": c.id,
+            "work_id": c.work_id,
+            "work_title": wtitle,
+            "work_type": wtype,
+            "chapter_id": c.chapter_id,
+            "parent_id": c.parent_id,
+            "content": c.content,
+            "created_at": c.created_at,
+            "user": UserBrief.model_validate(c.user),
+        }
+        for c, wtitle, wtype in rows
+    ]
+
+
+@router.post("/comments/{comment_id}/moderate")
+async def admin_moderate_comment(
+    comment_id: int,
+    body: CommentModerateRequest,
+    request: Request,
+    admin: User = Depends(admin_dep),
+    db: AsyncSession = Depends(get_db),
+):
+    comment = (await db.execute(select(Comment).where(Comment.id == comment_id))).scalar_one_or_none()
+    if not comment:
+        raise HTTPException(status_code=404, detail="评论不存在")
+    if body.action == "approve":
+        comment.status = CommentStatus.VISIBLE.value
+    else:
+        comment.status = CommentStatus.DELETED.value
+
+    await record_audit(
+        db,
+        actor_id=admin.id,
+        action=f"moderate_comment_{body.action}",
+        target_type="comment",
+        target_id=comment.id,
+        detail={"work_id": comment.work_id, "action": body.action},
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+    return {"message": "评论已放行展示" if body.action == "approve" else "评论已拦截删除"}
 
 
 @router.get("/audit-logs", response_model=list[AuditLogOut])

@@ -1,16 +1,17 @@
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import desc, select
+from sqlalchemy import desc, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user
-from app.core.rate_limit import enforce_rate_limit, get_client_ip
+from app.core.rate_limit import get_client_ip
 from app.core.sanitizer import sanitize_plain_text
 from app.db.session import get_db
 from app.models import Bookmark, Chapter, Comment, User, Work
 from app.models.enums import CommentStatus, EDITOR_ROLES, UserRole, WorkStatus
 from app.schemas.auth import UserBrief
 from app.schemas.community import BookmarkOut, BookmarkUpdateRequest, CommentCreateRequest, CommentOut
+from app.services.anti_abuse import enforce_comment_anti_spam, get_security_config
 from app.services.work_helpers import build_work_cards, get_feature_flags
 
 router = APIRouter(tags=["Community"])
@@ -24,8 +25,6 @@ async def create_comment(
     db: AsyncSession = Depends(get_db),
 ):
     ip = get_client_ip(request)
-    enforce_rate_limit(f"comment_user:{user.id}", limit=6, window_seconds=60, detail="评论发表过于频繁")
-    enforce_rate_limit(f"comment_ip:{ip}", limit=25, window_seconds=300, detail="当前网络评论过于频繁")
     flags = await get_feature_flags(db)
     if not flags.get("allow_comments", True):
         raise HTTPException(status_code=403, detail="站点当前已关闭评论功能")
@@ -76,6 +75,18 @@ async def create_comment(
     if not clean_content:
         raise HTTPException(status_code=400, detail="评论内容不能为空")
 
+    sec_cfg = await get_security_config(db)
+    result_status = await enforce_comment_anti_spam(
+        db,
+        sec_cfg,
+        user=user,
+        ip=ip,
+        clean_content=clean_content,
+        captcha_token=body.captcha_token,
+        captcha_answer=body.captcha_answer,
+        website=body.website,
+    )
+
     comment = Comment(
         work_id=work.id,
         chapter_id=body.chapter_id,
@@ -83,7 +94,7 @@ async def create_comment(
         parent_id=parent_id,
         reply_to_user_id=reply_to_user_id,
         content=clean_content[:1500],
-        status=CommentStatus.VISIBLE.value,
+        status=result_status,
     )
     db.add(comment)
     await db.commit()
@@ -94,6 +105,7 @@ async def create_comment(
         chapter_id=comment.chapter_id,
         parent_id=comment.parent_id,
         content=comment.content,
+        status=comment.status,
         created_at=comment.created_at,
         user=UserBrief.model_validate(user),
         reply_to_user=UserBrief.model_validate(reply_to_user_obj) if reply_to_user_obj else None,
@@ -111,13 +123,27 @@ async def delete_comment(
     if not comment:
         raise HTTPException(status_code=404, detail="评论不存在")
 
+    work = (await db.execute(select(Work).where(Work.id == comment.work_id))).scalar_one_or_none()
     is_editor = UserRole(user.role) in EDITOR_ROLES
-    if comment.user_id != user.id and not is_editor:
+    is_work_author = bool(work and work.author_id == user.id)
+    if comment.user_id != user.id and not is_work_author and not is_editor:
         raise HTTPException(status_code=403, detail="无权删除他人评论")
 
     comment.status = CommentStatus.DELETED.value
+    deleted_replies = 0
+    if comment.parent_id is None:
+        res = await db.execute(
+            update(Comment)
+            .where(
+                Comment.parent_id == comment.id,
+                Comment.status == CommentStatus.VISIBLE.value,
+            )
+            .values(status=CommentStatus.DELETED.value)
+        )
+        deleted_replies = int(res.rowcount or 0)
+
     await db.commit()
-    return {"message": "评论已删除"}
+    return {"message": "评论已删除", "deleted_replies": deleted_replies}
 
 
 @router.get("/bookmarks", response_model=list[BookmarkOut])

@@ -7,6 +7,9 @@ from app.models.enums import UserRole, VerificationPurpose
 class SendCodeRequest(BaseModel):
     email: EmailStr
     purpose: VerificationPurpose = VerificationPurpose.REGISTER
+    captcha_token: str | None = Field(default=None, max_length=2048)
+    captcha_answer: str | None = Field(default=None, max_length=32)
+    website: str | None = Field(default=None, max_length=200)
 
 
 class SendCodeResponse(BaseModel):
@@ -19,6 +22,7 @@ class RegisterRequest(BaseModel):
     code: str = Field(..., min_length=4, max_length=10)
     password: str = Field(..., min_length=8, max_length=100)
     nickname: str = Field(..., min_length=1, max_length=40)
+    website: str | None = Field(default=None, max_length=200)
 
 
 class LoginRequest(BaseModel):

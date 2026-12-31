@@ -99,6 +99,7 @@ sujian-novel/
 │       │   ├── seed.py         # 首次启动幂等种子数据初始化
 │       │   ├── work_helpers.py # 作品卡片批量组装（无 N+1）、站点配置读取、文集统计聚合
 │       │   ├── storage.py      # 七牛云 Kodo 签名上传、本地双写、年/月/日命名、连接测试与同步
+│       │   ├── anti_abuse.py   # 防恶意注册/评论引擎、SVG 算术验证码、Turnstile 校验、临时邮箱与 IP 黑名单
 │       │   ├── quote_client.py # 多源一言/诗词异步测速、SSRF 防护、小时缓存
 │       │   ├── email.py        # SMTP 异步发信（验证码、待审提醒、过审通知）
 │       │   └── audit.py        # 管理操作审计日志记录
@@ -170,7 +171,8 @@ sujian-novel/
 2. `features`：开放注册、开放评论、允许自定义标签、首页站点纪事显示开关、以及**已发布作品修改审稿开关**（`review_published_body_edit`、`review_published_meta_edit`）；
 3. `smtp`：发信主机、端口、SSL/TLS、账号、密码（接口返回时自动脱敏为 `password_set: true`）；
 4. `review_notifications`：待审邮件通知开关、通知对象（超管手动邮箱 / 全体编辑 / 指定编辑与超管用户）及审核通过自动通知作者开关；
-5. `storage`：七牛云 Kodo 启用开关、AK、SK（接口脱敏为 `qiniu_secret_key_set: true`）、Bucket、Region、自定义上传域名、CDN 加速域名、目录前缀与样式后缀。
+5. `storage`：七牛云 Kodo 启用开关、AK、SK（接口脱敏为 `qiniu_secret_key_set: true`）、Bucket、Region、自定义上传域名、CDN 加速域名、目录前缀与样式后缀；
+6. `security`：人机验证模式（`none / math / turnstile`）、触发场景、Cloudflare Turnstile 密钥（接口脱敏为 `turnstile_secret_key_set: true`）、临时邮箱拦截、邮箱域名黑/白名单、同 IP 每日注册上限、评论敏感词库、外链拦截、复读去重、新号冷静期、评论限流、应急先审后发开关与 IP/CIDR 黑名单。
 
 ---
 
@@ -272,6 +274,7 @@ stateDiagram-v2
 
 | 防护层 | 实现位置 | 防护策略 |
 | :--- | :--- | :--- |
+| **防恶意注册与评论风控** | [anti_abuse.py](../backend/app/services/anti_abuse.py)、[HumanVerify.vue](../frontend/components/HumanVerify.vue)、[security.vue](../frontend/pages/admin/security.vue) | 内置无状态 SVG 算术验证码（防重放）与可选 Cloudflare Turnstile、隐藏蜜罐、100+ 一次性临时邮箱拦截、域名黑/白名单、同 IP 每日注册上限、敏感词库、评论外链/复读/冷静期风控、IP/CIDR 封禁与应急「评论先审后发」队列 |
 | **速率限制与防爆破** | [rate_limit.py](../backend/app/core/rate_limit.py)、[auth.py](../backend/app/api/v1/auth.py)、[community.py](../backend/app/api/v1/community.py)、[public.py](../backend/app/api/v1/public.py) | 登录（IP 15次/5分钟 + 单账号连错 6 次锁定 10 分钟 + 防邮箱枚举恒定耗时校验）、OTP 试错（8次/10分钟）、注册（8次/小时）、密码重置（10次/10分钟）、评论（6条/分钟/人）、点赞（30次/分钟/IP）、浏览（80次/分钟/IP）、封面上传（25次/5分钟/人）；仅对回环/内网反代信任 `X-Forwarded-For` |
 | **CSRF 防护** | [main.py](../backend/app/main.py) | `SameSite=Lax` Cookie + 写操作（`POST/PUT/PATCH/DELETE`）强制校验 `Origin`/`Referer` 来源匹配允许列表或同源 Host |
 | **XSS 与 URL 注入** | [sanitizer.py](../backend/app/core/sanitizer.py) | 正文严格经 Rust `nh3` 白名单标签/属性清洗，外链自动附加 `noopener noreferrer nofollow`；封面/头像/Logo/站点域名经 `sanitize_safe_url` 校验阻断 `javascript:` / `data:` |
@@ -299,6 +302,7 @@ stateDiagram-v2
 | `GET /public/authors/{author_id}` | 作者主页信息与公开发表作品列表 |
 | `GET /public/comments` | 作品/章节可见评论及二级回复树 |
 | `GET /public/quote` | 站点纪事日签语录（按周期缓存，支持 `force=true` 手动刷新） |
+| `GET /public/captcha` | 生成带一次性防重放 HMAC 签名的轻量 SVG 算术图形验证码（IP 限流） |
 | `GET /public/sitemap-data` | 供 Nitro 生成动态 `sitemap.xml` 的轻量公开 URL 列表 |
 
 ### 10.2 认证与个人资料（`/auth`）
@@ -328,7 +332,7 @@ stateDiagram-v2
 | `GET /studio/reviews` | 查看个人稿件审稿反馈记录 |
 
 ### 10.4 互动与书架（需登录）
-- `POST /comments` · `DELETE /comments/{id}`：发表主评/回复/楼中楼回复，作者本人或编辑可删评；
+- `POST /comments` · `DELETE /comments/{id}`：发表主评/回复/楼中楼回复（受风控引擎保护，应急模式下进入待审队列）；评论者本人、所属作品作者或编辑/超管可删评，删除顶层主评自动连带软删除其全部子回复；
 - `GET /bookmarks` · `PUT /bookmarks/{work_id}` · `DELETE /bookmarks/{work_id}`：书架管理与阅读章节/滚动进度同步。
 
 ### 10.5 编务审稿（`/editor`，需 `editor` 或 `super_admin`）
@@ -345,6 +349,7 @@ stateDiagram-v2
 - `GET /admin/settings` · `PUT /admin/settings`：全站配置读取与分区增量保存；
 - `POST /admin/settings/test-review-email` · `POST /admin/uploads/logo` · `POST /admin/quotes/test`：测试审稿邮件、上传站点图标、并发测速一言接口池；
 - `POST /admin/storage/test-qiniu` · `POST /admin/storage/sync-qiniu`：七牛云上传+外链回读探活、一键同步本地历史图片；
+- `GET /admin/comments/pending` · `POST /admin/comments/{id}/moderate`：待审评论队列查看与一键放行/拦截删除；
 - `GET /admin/audit-logs`：全站管理操作审计日志。
 
 ---
