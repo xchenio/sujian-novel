@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     REVALIDATE_SECRET: str = "dev-revalidate-secret"
 
     UPLOAD_DIR: str = "./uploads"
+    BACKUP_DIR: str = "./backups"
     MAX_COVER_SIZE_MB: int = 5
 
     EMAIL_DEV_MODE: bool = True
@@ -51,6 +52,12 @@ class Settings(BaseSettings):
     @property
     def upload_path(self) -> Path:
         p = Path(self.UPLOAD_DIR)
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    @property
+    def backup_path(self) -> Path:
+        p = Path(self.BACKUP_DIR)
         p.mkdir(parents=True, exist_ok=True)
         return p
 

@@ -5,11 +5,14 @@
 backend/.env
 backend/.env.*
 !backend/.env.example
+*.pem
+*.key
 
 # Python
 backend/.venv/
 backend/data/
 backend/uploads/
+backend/backups/
 **/__pycache__/
 *.py[cod]
 *.db

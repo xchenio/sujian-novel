@@ -99,6 +99,7 @@ sujian-novel/
 │       │   ├── seed.py         # Idempotent first-run seed data initializer
 │       │   ├── work_helpers.py # Batch card assembly (no N+1), site settings loader, collection stats
 │       │   ├── storage.py      # Qiniu Kodo signed upload, local dual-write, YYYY/MM/DD naming, probe & sync
+│       │   ├── backup.py       # Optional site backup & scheduler (SQLite/PG + uploads .tar.gz, local/Qiniu, retention pruning)
 │       │   ├── anti_abuse.py   # Anti-spam registration/comment engine, SVG math captcha, Turnstile, IP & email rules
 │       │   ├── quote_client.py # Multi-source Hitokoto/poetry async speed tester, SSRF guard, hourly cache
 │       │   ├── email.py        # Async SMTP mailer (OTP, pending review alerts, approval notices)
@@ -350,6 +351,7 @@ Base prefix: `/api/v1` (plus backend `GET /health` and Nitro `/robots.txt`, `/si
 - `GET /admin/settings` · `PUT /admin/settings`: Read and incrementally update partitioned site settings
 - `POST /admin/settings/test-review-email` · `POST /admin/uploads/logo` · `POST /admin/quotes/test`: Test review alert email, upload site logo, benchmark quote endpoints
 - `POST /admin/storage/test-qiniu` · `POST /admin/storage/sync-qiniu`: Probe Qiniu upload + CDN readback & batch sync historical local images
+- `GET/PUT /admin/backups(/config)` · `POST /admin/backups/run` · `GET /admin/backups/{filename}/download` · `DELETE /admin/backups/{filename}`: Optional local/Qiniu scheduled & manual full-site `.tar.gz` backups with automatic retention pruning
 - `GET /admin/comments/pending` · `POST /admin/comments/{id}/moderate`: Inspect pending comments and approve or reject in one click
 - `GET /admin/audit-logs` · `PUT /admin/audit-logs/retention` · `POST /admin/audit-logs/cleanup`: Server-paginated/searchable audit logs, configurable retention policy (permanent by default), and manual history cleanup
 

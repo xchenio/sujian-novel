@@ -201,6 +201,9 @@ const ACTION_MAP: Record<string, string> = {
   delete_category: '删除分类',
   update_site_settings: '修改站点设置',
   sync_qiniu_uploads: '同步图片至七牛云',
+  update_backup_config: '修改备份策略',
+  run_manual_backup: '手动执行整站备份',
+  delete_backup: '删除历史备份',
   update_audit_retention: '调整日志保留策略',
   cleanup_audit_logs: '清理历史日志',
 }

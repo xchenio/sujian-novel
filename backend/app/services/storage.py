@@ -202,6 +202,42 @@ async def upload_bytes_to_qiniu(
         return False, f"七牛云连接异常：{type(exc).__name__}", int((time.perf_counter() - t0) * 1000)
 
 
+async def delete_qiniu_object(
+    cfg: dict,
+    *,
+    key: str,
+    bucket: str | None = None,
+    timeout_sec: float = 10.0,
+) -> tuple[bool, str | None]:
+    """Delete an object from Qiniu Kodo using QBox HMAC-SHA1 Authorization."""
+    ak = str(cfg.get("qiniu_access_key") or "").strip()
+    sk = str(cfg.get("qiniu_secret_key") or "").strip()
+    target_bucket = (bucket or str(cfg.get("qiniu_bucket") or "")).strip()
+    if not (ak and sk and target_bucket and key):
+        return False, "七牛云 AK / SK / Bucket 缺失"
+
+    entry = f"{target_bucket}:{key.lstrip('/')}".encode("utf-8")
+    encoded_entry = base64.urlsafe_b64encode(entry).decode("ascii")
+    path = f"/delete/{encoded_entry}"
+    signing_str = f"{path}\n".encode("utf-8")
+    digest = hmac.new(sk.encode("utf-8"), signing_str, hashlib.sha1).digest()
+    encoded_sign = base64.urlsafe_b64encode(digest).decode("ascii")
+    headers = {"Authorization": f"QBox {ak}:{encoded_sign}"}
+
+    try:
+        async with httpx.AsyncClient(timeout=timeout_sec, follow_redirects=False) as client:
+            resp = await asyncio.wait_for(
+                client.post(f"https://rs.qiniuapi.com{path}", headers=headers),
+                timeout=timeout_sec,
+            )
+        # 200 deleted, 612 file already doesn't exist
+        if resp.status_code in (200, 612):
+            return True, None
+        return False, f"七牛云删除返回 HTTP {resp.status_code}: {resp.text[:140]}"
+    except Exception as exc:
+        return False, f"七牛云删除异常：{type(exc).__name__}"
+
+
 async def save_image_dual(
     db: AsyncSession,
     *,

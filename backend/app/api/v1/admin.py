@@ -1,10 +1,12 @@
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
+import shutil
 import sys
 import time
 import uuid
 from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Query, Request, UploadFile, status
+from fastapi.responses import FileResponse
 from PIL import Image
 from sqlalchemy import desc, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -57,6 +59,13 @@ from app.services.audit import (
     get_audit_retention_days,
     prune_audit_logs_older_than,
     record_audit,
+)
+from app.services.backup import (
+    delete_backup_record,
+    get_backup_config,
+    is_valid_backup_filename,
+    run_website_backup,
+    sanitize_backup_config,
 )
 from app.services.email import get_review_notification_config, send_review_alert_emails
 from app.services.quote_client import clear_quote_cache, probe_many_sources
@@ -1200,6 +1209,147 @@ async def admin_moderate_comment(
     )
     await db.commit()
     return {"message": "评论已放行展示" if body.action == "approve" else "评论已拦截删除"}
+
+
+@router.get("/backups")
+async def admin_get_backups(
+    _admin: User = Depends(admin_dep),
+    db: AsyncSession = Depends(get_db),
+):
+    cfg = await get_backup_config(db)
+    storage_cfg = await get_storage_config(db)
+    history_out = []
+    for r in cfg.get("history", []):
+        if not isinstance(r, dict):
+            continue
+        item = dict(r)
+        fn = str(item.get("filename") or "")
+        local_exists = bool(fn and is_valid_backup_filename(fn) and (settings.backup_path / fn).exists())
+        item["local_exists"] = local_exists
+        history_out.append(item)
+
+    qiniu_creds_ready = bool(
+        str(storage_cfg.get("qiniu_access_key") or "").strip()
+        and str(storage_cfg.get("qiniu_secret_key") or "").strip()
+    )
+    return {
+        "config": {k: v for k, v in cfg.items() if k != "history"},
+        "history": history_out,
+        "runtime": {
+            "db_engine": "postgresql" if settings.DATABASE_URL.startswith("postgresql") else "sqlite",
+            "pg_dump_available": bool(shutil.which("pg_dump")),
+            "backup_dir": str(settings.backup_path),
+            "qiniu_creds_ready": qiniu_creds_ready,
+            "qiniu_default_bucket": str(storage_cfg.get("qiniu_bucket") or "").strip(),
+        },
+    }
+
+
+@router.put("/backups/config")
+async def admin_update_backup_config(
+    payload: dict,
+    request: Request,
+    admin: User = Depends(admin_dep),
+    db: AsyncSession = Depends(get_db),
+):
+    existing = await get_backup_config(db)
+    merged = sanitize_backup_config(payload, existing=existing)
+
+    if merged["target"] in ("qiniu", "both"):
+        storage_cfg = await get_storage_config(db)
+        ak = str(storage_cfg.get("qiniu_access_key") or "").strip()
+        sk = str(storage_cfg.get("qiniu_secret_key") or "").strip()
+        bucket = merged["qiniu_backup_bucket"] or str(storage_cfg.get("qiniu_bucket") or "").strip()
+        if not (ak and sk and bucket):
+            raise HTTPException(
+                status_code=400,
+                detail="选择七牛云备份前，请先在「存储与图床」填写七牛云 AK / SK，并填写备份空间名（或图床默认空间）",
+            )
+
+    row = (await db.execute(select(SiteSetting).where(SiteSetting.key == "backup"))).scalar_one_or_none()
+    if row:
+        row.value = merged
+        row.updated_by = admin.id
+    else:
+        db.add(SiteSetting(key="backup", value=merged, updated_by=admin.id))
+
+    await record_audit(
+        db,
+        actor_id=admin.id,
+        action="update_backup_config",
+        target_type="backup",
+        detail={
+            "enabled": merged["enabled"],
+            "target": merged["target"],
+            "frequency": merged["schedule_frequency"],
+            "time": merged["schedule_time"],
+            "retention_count": merged["retention_count"],
+        },
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+    return {"message": "备份策略已保存", "config": {k: v for k, v in merged.items() if k != "history"}}
+
+
+@router.post("/backups/run")
+async def admin_run_backup_now(
+    request: Request,
+    admin: User = Depends(admin_dep),
+    db: AsyncSession = Depends(get_db),
+):
+    rec = await run_website_backup(db, trigger="manual", actor_id=admin.id)
+    await record_audit(
+        db,
+        actor_id=admin.id,
+        action="run_manual_backup",
+        target_type="backup",
+        detail={
+            "filename": rec["filename"],
+            "size_bytes": rec["size_bytes"],
+            "local_saved": rec["local_saved"],
+            "qiniu_uploaded": rec["qiniu_uploaded"],
+        },
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+    return {"message": "网站备份已完成", "record": rec}
+
+
+@router.get("/backups/{filename}/download")
+async def admin_download_backup(
+    filename: str,
+    _admin: User = Depends(admin_dep),
+):
+    if not is_valid_backup_filename(filename):
+        raise HTTPException(status_code=400, detail="非法的备份文件名")
+    file_path = settings.backup_path / filename
+    if not file_path.exists() or not file_path.is_file():
+        raise HTTPException(status_code=404, detail="本机备份文件不存在（可能仅存放在七牛云或已被清理）")
+    return FileResponse(
+        path=str(file_path),
+        media_type="application/gzip",
+        filename=filename,
+    )
+
+
+@router.delete("/backups/{filename}")
+async def admin_delete_backup(
+    filename: str,
+    request: Request,
+    admin: User = Depends(admin_dep),
+    db: AsyncSession = Depends(get_db),
+):
+    res = await delete_backup_record(db, filename, actor_id=admin.id)
+    await record_audit(
+        db,
+        actor_id=admin.id,
+        action="delete_backup",
+        target_type="backup",
+        detail=res,
+        ip_address=request.client.host if request.client else None,
+    )
+    await db.commit()
+    return {"message": "备份已删除", **res}
 
 
 @router.get("/audit-logs", response_model=PaginatedAuditLogsOut)

@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 import logging
@@ -15,6 +16,7 @@ from app.core.security import ACCESS_COOKIE_NAME, REFRESH_COOKIE_NAME
 from app.db.base import Base
 from app.db.session import AsyncSessionLocal, engine
 import app.models  # noqa: F401 - register all SQLAlchemy models
+from app.services.backup import backup_scheduler_loop
 from app.services.seed import seed_initial_data
 
 logging.basicConfig(
@@ -60,8 +62,17 @@ async def lifespan(_app: FastAPI):
             # Safe when multiple uvicorn workers race on initial seed of a fresh DB
             await db.rollback()
     settings.upload_path.mkdir(parents=True, exist_ok=True)
-    yield
-    await engine.dispose()
+    settings.backup_path.mkdir(parents=True, exist_ok=True)
+    backup_task = asyncio.create_task(backup_scheduler_loop())
+    try:
+        yield
+    finally:
+        backup_task.cancel()
+        try:
+            await backup_task
+        except asyncio.CancelledError:
+            pass
+        await engine.dispose()
 
 
 app = FastAPI(

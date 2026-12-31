@@ -168,6 +168,7 @@ import {
   Cloud,
   FilePlus2,
   FolderPlus,
+  HardDriveDownload,
   History,
   LayoutDashboard,
   LogOut,
@@ -269,6 +270,7 @@ const navGroups = computed(() => {
         { label: '邮件与通知', to: '/admin/notifications', icon: BellRing },
         { label: '存储与图床', to: '/admin/storage', icon: Cloud },
         { label: '安全与防刷', to: '/admin/security', icon: ShieldCheck },
+        { label: '数据备份', to: '/admin/backups', icon: HardDriveDownload },
         { label: '审计日志', to: '/admin/logs', icon: History },
       ],
     })

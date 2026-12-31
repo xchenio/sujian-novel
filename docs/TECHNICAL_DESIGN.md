@@ -99,6 +99,7 @@ sujian-novel/
 │       │   ├── seed.py         # 首次启动幂等种子数据初始化
 │       │   ├── work_helpers.py # 作品卡片批量组装（无 N+1）、站点配置读取、文集统计聚合
 │       │   ├── storage.py      # 七牛云 Kodo 签名上传、本地双写、年/月/日命名、连接测试与同步
+│       │   ├── backup.py       # 整站备份与定时调度引擎（SQLite/PG + 附件打包、本机/七牛云双存与份数循环清理）
 │       │   ├── anti_abuse.py   # 防恶意注册/评论引擎、SVG 算术验证码、Turnstile 校验、临时邮箱与 IP 黑名单
 │       │   ├── quote_client.py # 多源一言/诗词异步测速、SSRF 防护、小时缓存
 │       │   ├── email.py        # SMTP 异步发信（验证码、待审提醒、过审通知）
@@ -352,6 +353,7 @@ stateDiagram-v2
 - `GET /admin/settings` · `PUT /admin/settings`：全站配置读取与分区增量保存；
 - `POST /admin/settings/test-review-email` · `POST /admin/uploads/logo` · `POST /admin/quotes/test`：测试审稿邮件、上传站点图标、并发测速一言接口池；
 - `POST /admin/storage/test-qiniu` · `POST /admin/storage/sync-qiniu`：七牛云上传+外链回读探活、一键同步本地历史图片；
+- `GET/PUT /admin/backups(/config)` · `POST /admin/backups/run` · `GET /admin/backups/{filename}/download` · `DELETE /admin/backups/{filename}`：整站备份策略配置（本机/七牛云/双份、定时频率与保留份数）、一键手动备份、下载与删除；
 - `GET /admin/comments/pending` · `POST /admin/comments/{id}/moderate`：待审评论队列查看与一键放行/拦截删除；
 - `GET /admin/audit-logs` · `PUT /admin/audit-logs/retention` · `POST /admin/audit-logs/cleanup`：服务端数字分页/搜索/按操作筛选审计日志、配置自动留存天数（默认永久）及手动一键清理历史日志。
 
