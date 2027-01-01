@@ -186,9 +186,9 @@
             <p class="font-serif text-xs leading-relaxed text-ink-700">
               {{ displayQuote }}
             </p>
-            <div class="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-ink-400">
-              <span v-if="quoteSource" class="truncate">—— {{ quoteSource }}</span>
-              <span v-else class="text-ink-300">每日一笺</span>
+            <div class="mt-1.5 flex items-center justify-end gap-2 text-[10px] text-ink-400">
+              <span v-if="quoteSource" class="min-w-0 truncate">—— {{ quoteSource }}</span>
+              <span v-if="quoteSource" class="h-2.5 w-px shrink-0 bg-paper-300/90" />
               <span class="inline-flex shrink-0 items-center gap-1 text-ink-400">
                 <RefreshCw class="h-2.5 w-2.5" :class="loadingQuote ? 'animate-spin text-ink-600' : ''" />
                 <span>{{ loadingQuote ? '切换中' : '换一句' }}</span>
