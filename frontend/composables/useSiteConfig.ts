@@ -24,6 +24,7 @@ export interface SiteInfoConfig {
   logo_type: 'text' | 'image'
   logo_text: string
   logo_image_url: string
+  favicon_url: string
 }
 
 const DEFAULT_SITE_INFO: SiteInfoConfig = {
@@ -59,6 +60,7 @@ const DEFAULT_SITE_INFO: SiteInfoConfig = {
   logo_type: 'text',
   logo_text: '笺',
   logo_image_url: '',
+  favicon_url: '',
 }
 
 export interface SiteFeaturesConfig {

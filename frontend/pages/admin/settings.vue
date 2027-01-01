@@ -180,6 +180,79 @@
             <p class="text-[11px] text-ink-400">推荐正方形 PNG（支持透明底）或 JPG / WebP，最大 2MB，自动优化为 256×256。</p>
           </div>
         </div>
+
+        <!-- Dedicated Browser Tab Favicon -->
+        <div class="space-y-3 border-t border-paper-200 pt-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="text-xs font-semibold text-ink-900">浏览器标签页小图标（Favicon）</h3>
+              <p class="mt-0.5 text-[11px] text-ink-400">
+                可单独上传自定义图片；留空时自动跟随上方站点图标（图片 Logo 同步显示，文字 Logo 自动生成墨色印章图标）
+              </p>
+            </div>
+            <!-- Mini Browser Tab Preview -->
+            <div class="inline-flex max-w-[240px] items-center gap-2 rounded-t-xl border border-b-0 border-paper-300 bg-paper-100/90 px-3 py-1.5 text-xs text-ink-700">
+              <div class="flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden rounded-[4px]">
+                <SmartImg
+                  v-if="siteInfo.favicon_url"
+                  :src="siteInfo.favicon_url"
+                  alt="Favicon 预览"
+                  class="h-full w-full object-contain"
+                />
+                <SmartImg
+                  v-else-if="siteInfo.logo_type === 'image' && siteInfo.logo_image_url"
+                  :src="siteInfo.logo_image_url"
+                  alt="Logo 同步预览"
+                  class="h-full w-full object-contain"
+                />
+                <span
+                  v-else
+                  class="inline-flex h-4 w-4 items-center justify-center rounded-[4px] bg-ink-900 font-serif text-[9px] font-semibold leading-none text-paper-50"
+                >
+                  {{ (siteInfo.logo_text || siteInfo.site_name || '笺').slice(0, 1) }}
+                </span>
+              </div>
+              <span class="truncate text-[11px] font-medium text-ink-800">
+                {{ siteInfo.site_name || '素笺文学' }} · {{ siteInfo.tagline || '安静阅读' }}
+              </span>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-4 rounded-xl border border-dashed border-paper-300 bg-paper-50/70 p-3.5">
+            <div class="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-paper-300 bg-white">
+              <SmartImg
+                v-if="siteInfo.favicon_url"
+                :src="siteInfo.favicon_url"
+                alt="Favicon 预览"
+                class="h-8 w-8 object-contain"
+              />
+              <span v-else class="text-[10px] text-ink-400">跟随 Logo</span>
+            </div>
+            <div class="space-y-1.5">
+              <div class="flex flex-wrap items-center gap-2">
+                <label class="inline-flex cursor-pointer items-center rounded-lg border border-paper-300 bg-white px-3 py-1.5 text-xs font-medium text-ink-700 transition hover:border-ink-900 hover:text-ink-900">
+                  <span>{{ uploadingFavicon ? '上传优化中...' : siteInfo.favicon_url ? '更换浏览器小图标' : '上传独立 Favicon' }}</span>
+                  <input
+                    type="file"
+                    accept="image/png,image/x-icon,image/vnd.microsoft.icon,image/jpeg,image/webp,.ico"
+                    class="hidden"
+                    :disabled="uploadingFavicon"
+                    @change="onFaviconUpload"
+                  />
+                </label>
+                <button
+                  v-if="siteInfo.favicon_url"
+                  type="button"
+                  class="rounded-lg px-2.5 py-1.5 text-xs text-ink-400 hover:bg-rose-50 hover:text-rose-600"
+                  @click="siteInfo.favicon_url = ''"
+                >
+                  恢复跟随 Logo
+                </button>
+              </div>
+              <p class="text-[11px] text-ink-400">支持 PNG / ICO / JPG / WebP（最大 2MB），自动居中优化为 128×128 透明底 PNG，兼容全部浏览器与收藏夹。</p>
+            </div>
+          </div>
+        </div>
       </section>
 
       <section class="space-y-4 rounded-2xl border border-paper-300/80 bg-white p-5 sm:p-6">
@@ -232,6 +305,7 @@ const toast = useToast()
 const loaded = ref(false)
 const saving = ref(false)
 const uploadingLogo = ref(false)
+const uploadingFavicon = ref(false)
 
 const siteInfo = reactive({
   site_name: '',
@@ -248,6 +322,7 @@ const siteInfo = reactive({
   logo_type: 'text' as 'text' | 'image',
   logo_text: '笺',
   logo_image_url: '',
+  favicon_url: '',
 })
 
 async function onLogoUpload(e: Event) {
@@ -279,6 +354,34 @@ async function onLogoUpload(e: Event) {
   }
 }
 
+async function onFaviconUpload(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  uploadingFavicon.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    const res = await request<{ url: string; qiniu_synced?: boolean; storage?: string }>('/admin/uploads/favicon', {
+      method: 'POST',
+      body: fd,
+    })
+    siteInfo.favicon_url = res.url
+    toast.success(
+      res.qiniu_synced
+        ? '浏览器图标已双存至本地与七牛云，点击底部「保存基础与备案设置」立即生效'
+        : res.storage === 'local_fallback'
+          ? '浏览器图标已保存至本地（七牛云暂不可用，已自动兜底），点击保存立即生效'
+          : '浏览器图标已上传，点击底部「保存基础与备案设置」立即生效',
+    )
+  } catch (err) {
+    toast.error(extractErrorMessage(err, '浏览器图标上传失败'))
+  } finally {
+    uploadingFavicon.value = false
+    input.value = ''
+  }
+}
+
 onMounted(async () => {
   try {
     const cfg = await request<Record<string, any>>('/admin/settings')
@@ -297,6 +400,7 @@ onMounted(async () => {
     siteInfo.logo_type = s.logo_type === 'image' ? 'image' : 'text'
     siteInfo.logo_text = s.logo_text ?? '笺'
     siteInfo.logo_image_url = s.logo_image_url || ''
+    siteInfo.favicon_url = s.favicon_url || ''
     loaded.value = true
   } catch (err) {
     toast.error(extractErrorMessage(err))

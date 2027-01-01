@@ -77,6 +77,7 @@ async def get_site_info(db: AsyncSession) -> dict:
         "logo_type": "text",
         "logo_text": "笺",
         "logo_image_url": "",
+        "favicon_url": "",
     }
     if setting and isinstance(setting.value, dict):
         defaults.update(setting.value)

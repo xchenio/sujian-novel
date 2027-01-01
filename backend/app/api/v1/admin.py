@@ -1267,6 +1267,8 @@ async def admin_update_settings(
                 merged["quote_refresh_hours"] = max(1, min(168, qrh))
             if key == "site_info" and "logo_image_url" in merged:
                 merged["logo_image_url"] = sanitize_safe_url(str(merged.get("logo_image_url") or "")) or ""
+            if key == "site_info" and "favicon_url" in merged:
+                merged["favicon_url"] = sanitize_safe_url(str(merged.get("favicon_url") or "")) or ""
             if key == "site_info" and "site_url" in merged:
                 clean_site_url = sanitize_safe_url(str(merged.get("site_url") or ""), allow_relative=False, max_len=200)
                 merged["site_url"] = (clean_site_url or "").rstrip("/")
@@ -1344,6 +1346,40 @@ async def admin_upload_logo(
 
     rel_dir, filename = generate_dated_upload_target("branding", "webp")
     return await save_image_dual(db, subdir=rel_dir, filename=filename, data=webp_bytes, content_type="image/webp")
+
+
+@router.post("/uploads/favicon")
+async def admin_upload_favicon(
+    file: UploadFile = File(...),
+    _admin: User = Depends(admin_dep),
+    db: AsyncSession = Depends(get_db),
+):
+    fname = (file.filename or "").lower()
+    ct = (file.content_type or "").lower()
+    if not (ct.startswith("image/") or fname.endswith(".ico")):
+        raise HTTPException(status_code=400, detail="仅支持上传 PNG / ICO / JPG / WebP 图标文件")
+
+    raw = await file.read()
+    if len(raw) > 2 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Favicon 文件不能超过 2MB")
+
+    try:
+        img = Image.open(BytesIO(raw))
+        img = img.convert("RGBA")
+        img.thumbnail((128, 128), Image.Resampling.LANCZOS)
+        # Center on a crisp 128x128 square transparent canvas for uniform browser tab display
+        canvas = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+        offset = ((128 - img.width) // 2, (128 - img.height) // 2)
+        canvas.paste(img, offset, img)
+
+        buf = BytesIO()
+        canvas.save(buf, format="PNG", optimize=True)
+        png_bytes = buf.getvalue()
+    except Exception:
+        raise HTTPException(status_code=400, detail="无法解析该图标文件，请使用 PNG / ICO / JPG / WebP 格式")
+
+    rel_dir, filename = generate_dated_upload_target("branding", "png")
+    return await save_image_dual(db, subdir=rel_dir, filename=filename, data=png_bytes, content_type="image/png")
 
 
 @router.post("/storage/test-qiniu")

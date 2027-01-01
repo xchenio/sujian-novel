@@ -208,6 +208,7 @@ export interface HomeData {
     logo_type?: 'text' | 'image'
     logo_text?: string
     logo_image_url?: string
+    favicon_url?: string
   }
   features: {
     allow_registration: boolean

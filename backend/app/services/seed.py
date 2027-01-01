@@ -78,6 +78,7 @@ async def seed_initial_data(db: AsyncSession) -> None:
             "logo_type": "text",
             "logo_text": "笺",
             "logo_image_url": "",
+            "favicon_url": "",
         },
         "features": {
             "allow_registration": True,
