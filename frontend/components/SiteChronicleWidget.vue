@@ -31,29 +31,29 @@
           </span>
         </div>
 
-        <div class="my-2.5 flex items-center gap-2.5 lg:my-4 lg:gap-4">
-          <div class="font-serif text-3xl font-semibold leading-none tracking-tight text-ink-900 tabular-nums sm:text-4xl lg:text-5xl">
+        <div class="my-auto flex items-center gap-2.5 py-3 lg:my-4 lg:gap-4 lg:py-0">
+          <div class="font-serif text-4xl font-semibold leading-none tracking-tight text-ink-900 tabular-nums lg:text-5xl">
             {{ dayNum }}
           </div>
-          <div class="h-7 w-px bg-paper-300/90 lg:h-10" />
+          <div class="h-8 w-px bg-paper-300/90 lg:h-10" />
           <div class="min-w-0">
-            <div class="truncate font-serif text-xs font-semibold text-ink-800 lg:text-sm">{{ timeGreeting }}</div>
+            <div class="truncate font-serif text-xs font-semibold text-ink-800 sm:text-sm">{{ timeGreeting }}</div>
             <div class="mt-0.5 truncate text-[10px] text-ink-400 lg:mt-1 lg:text-xs">{{ daySubtitle }}</div>
           </div>
         </div>
 
-        <div class="space-y-2 lg:space-y-3">
+        <div class="border-t border-paper-200/80 pt-2.5 lg:space-y-3 lg:border-t-0 lg:pt-0">
           <button
             type="button"
             title="点击换一句"
             :disabled="loadingQuote"
-            class="group block w-full rounded-lg border border-paper-200/80 bg-paper-100/80 px-2.5 py-1.5 text-left font-serif text-[11px] leading-snug text-ink-600 transition hover:border-paper-300 hover:bg-paper-100 disabled:opacity-70 lg:rounded-xl lg:px-3.5 lg:py-2.5 lg:text-xs lg:leading-relaxed"
+            class="group hidden w-full rounded-xl border border-paper-200/80 bg-paper-100/80 px-3.5 py-2.5 text-left font-serif text-xs leading-relaxed text-ink-600 transition hover:border-paper-300 hover:bg-paper-100 disabled:opacity-70 lg:block"
             @click="loadQuote(true)"
           >
-            <span class="line-clamp-2 lg:line-clamp-3">{{ displayQuote }}</span>
+            <span class="line-clamp-3">{{ displayQuote }}</span>
             <span
               v-if="quoteSource"
-              class="mt-1 hidden truncate text-right font-sans text-[10px] text-ink-400 lg:block"
+              class="mt-1 block truncate text-right font-sans text-[10px] text-ink-400"
             >
               —— {{ quoteSource }}
             </span>
@@ -171,12 +171,38 @@
           <span class="inline-flex items-center gap-1"><i class="h-1.5 w-1.5 rounded-full bg-emerald-400" />秒</span>
         </div>
       </div>
+
+      <!-- Mobile-only Full-Width Paper Slip for Daily Literary Quote -->
+      <button
+        type="button"
+        title="点击换一句"
+        :disabled="loadingQuote"
+        class="col-span-12 block w-full rounded-2xl border border-paper-300/80 bg-white px-3.5 py-3 text-left transition hover:border-ink-400/60 active:bg-paper-50 disabled:opacity-70 lg:hidden"
+        @click="loadQuote(true)"
+      >
+        <div class="flex items-start gap-2.5">
+          <span class="mt-1.5 h-3.5 w-0.5 shrink-0 rounded-full bg-emerald-600/50" />
+          <div class="min-w-0 flex-1">
+            <p class="font-serif text-xs leading-relaxed text-ink-700">
+              {{ displayQuote }}
+            </p>
+            <div class="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-ink-400">
+              <span v-if="quoteSource" class="truncate">—— {{ quoteSource }}</span>
+              <span v-else class="text-ink-300">每日一笺</span>
+              <span class="inline-flex shrink-0 items-center gap-1 text-ink-400">
+                <RefreshCw class="h-2.5 w-2.5" :class="loadingQuote ? 'animate-spin text-ink-600' : ''" />
+                <span>{{ loadingQuote ? '切换中' : '换一句' }}</span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </button>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
-import { BookOpen, CalendarDays, Clock, Eye, MessageSquareText, Users } from 'lucide-vue-next'
+import { BookOpen, CalendarDays, Clock, Eye, MessageSquareText, RefreshCw, Users } from 'lucide-vue-next'
 import type { PublicSiteStats } from '~/types'
 
 const props = defineProps<{
